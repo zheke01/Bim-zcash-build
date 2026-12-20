@@ -570,3 +570,38 @@ describe("PR4 review edge cases", () => {
     }
   });
 });
+
+describe("catalogue and non-destructive mystery boxes", () => {
+  it("supports 24 lots and all new ids, without scheduling retired gifts", () => {
+    const seen = new Set<string>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = localGame(["A","B","C","D","E","F"], 26, 4, seed);
+      expect(s.lots).toHaveLength(24);
+      expect(s.lots.filter((l: Any) => l.k === "mystery")).toHaveLength(8);
+      const normal = s.lots.filter((l: Any) => l.k !== "mystery");
+      expect(new Set(normal.map((l: Any) => l.k + ":" + l.id)).size).toBe(normal.length);
+      for (const l of normal) seen.add(l.k + ":" + l.id);
+    }
+    expect(seen.size).toBe(24);
+    for (const id of ["orn:bows", "gifts:train", "gifts:snowman"]) expect(seen.has(id)).toBe(true);
+    expect(seen.has("gifts:few")).toBe(false);
+  });
+
+  it("never destroys owned items after all negative box items are collected", () => {
+    let rare = false;
+    for (let seed = 1; seed <= 80; seed++) {
+      let s = onlineGame(["a","b"], 20, 2, seed);
+      s = { ...s, seed, lot: { ...s.lot, k: "mystery", id: "box1", turn: 0 },
+        picks: s.picks.map((p: Any, i: number) => i === 0 ? { ...p, gifts: ["few", "pile"], lame: ["sock","grinch","sour"], orn: ["bows"] } : p) };
+      s = play(s, "a", { type: "bid", inc: 1 });
+      s = play(s, "b", { type: "pass" });
+      expect(s.picks[0].gifts).toEqual(expect.arrayContaining(["few","pile"]));
+      expect(s.picks[0].orn).toContain("bows");
+      expect(s.picks[0].lame).toEqual(["sock","grinch","sour"]);
+      rare ||= s.lot.reveal === "Кот уронил ёлку — но ничего не разбилось";
+      expect(viewFor(s,"a").items[0].find((item: Any) => item.id === "few")?.n).toBe("Три подарка");
+      for (const ids of Object.values(s.picks[0]) as string[][]) expect(new Set(ids).size).toBe(ids.length);
+    }
+    expect(rare).toBe(true);
+  });
+});

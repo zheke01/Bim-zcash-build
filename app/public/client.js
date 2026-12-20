@@ -118,6 +118,7 @@ function ornSvg(id, tid) {
   const p = spots(tid, [92, 122, 152, 182], 5, 0.7);
   return p
     .map(([x, y], i) => {
+      if (id === "bows") return `<path d="M${x},${y} l-6,-4 v8 Z M${x},${y} l6,-4 v8 Z" fill="#d7263d"/><circle cx="${x}" cy="${y}" r="2" fill="#f6c445"/>`;
       if (id === "cones") return `<ellipse cx="${x}" cy="${y}" rx="4" ry="6" fill="#8a5a33" stroke="#5e3a1e"/>`;
       if (id === "candy") {
         return `<path d="M${x - 2},${y + 8} v-10 a4,4 0 0 1 8,0" fill="none" stroke="#fff" stroke-width="3"/><path d="M${x - 2},${y + 8} v-10 a4,4 0 0 1 8,0" fill="none" stroke="#e8283c" stroke-width="3" stroke-dasharray="2 2"/>`;
@@ -167,6 +168,8 @@ function giftsSvg(id) {
         .map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="6" fill="#ff8c1a"/>`)
         .join("");
   }
+  if (id === "train") return `<g><rect x="36" y="212" width="70" height="15" rx="3" fill="#b52e37"/><rect x="42" y="199" width="24" height="19" rx="2" fill="#2d775e"/><rect x="70" y="205" width="10" height="14" fill="#dfb046"/><circle cx="51" cy="230" r="6" fill="#26343a"/><circle cx="88" cy="230" r="6" fill="#26343a"/></g>` + giftBox(111, 30, 24, "#2e6fd8", "#f6c445");
+  if (id === "snowman") return `<g><circle cx="140" cy="218" r="14" fill="#f8fbff"/><circle cx="140" cy="198" r="10" fill="#f8fbff"/><path d="M130 189h20v-5h-4v-8h-12v8h-4Z" fill="#233b48"/><circle cx="137" cy="196" r="1.5"/><circle cx="143" cy="196" r="1.5"/><path d="M140 200l9 2-9 2Z" fill="#ec872d"/></g>`;
   if (id === "few") return giftBox(54, 22, 18, "#d7263d", "#f6c445") + giftBox(124, 26, 22, "#2e6fd8", "#fff") + giftBox(152, 18, 14, "#f6c445", "#d7263d");
   if (id === "pile") {
     return giftBox(30, 24, 20, "#2e6fd8", "#fff") + giftBox(52, 20, 26, "#d7263d", "#f6c445") +

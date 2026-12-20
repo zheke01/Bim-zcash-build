@@ -42,6 +42,7 @@ const CATS = [
     o: [
       { id: "cones", n: "Шишки со двора" },
       { id: "candy", n: "Леденцы-тросточки" },
+      { id: "bows", n: "Красные бантики" },
       { id: "red", n: "Красные шары" },
       { id: "gold", n: "Золото и серебро" },
     ],
@@ -71,7 +72,8 @@ const CATS = [
     t: "Подарки под ёлкой",
     o: [
       { id: "cat", n: "Кот под ёлкой" },
-      { id: "few", n: "Три подарка" },
+      { id: "train", n: "Игрушечный поезд с подарками" },
+      { id: "snowman", n: "Снеговик" },
       { id: "pile", n: "Гора подарков" },
       { id: "mand", n: "Миска мандаринов" },
     ],
@@ -120,6 +122,7 @@ function categoryOf(k) {
 
 function itemOf(k, id) {
   if (k === "lame") return LAME.find((l) => l.id === id) || (id === CAT_DROP.id ? CAT_DROP : null);
+  if (k === "gifts" && id === "few") return { id, n: "Три подарка" }; // persisted legacy catalogue only
   const c = categoryOf(k);
   if (!c) return null;
   return c.o.find((o) => o.id === id) || null;
@@ -469,8 +472,10 @@ function grantLot(s, p, lot, rng) {
   if (roll < BOX_LAME) {
     const free = LAME.filter((l) => !owns(pick, "lame", l.id));
     if (free.length === 0) {
-      // Все «не очень» уже собраны — тогда кот роняет ёлку.
-      lot.reveal = dropSomething(pick, rng);
+      // All shame items are already owned. Never destroy purchased items.
+      lot.reveal = "Кот уронил ёлку — но ничего не разбилось";
+      s.fresh = null;
+      return;
     } else {
       const lame = free[Math.floor(rng.next() * free.length)];
       pushItem(pick, "lame", lame.id);
@@ -499,16 +504,6 @@ function grantLot(s, p, lot, rng) {
   s.picks[p] = pick;
   s.fresh = { p, k: item.k };
   lot.reveal = item.n;
-}
-
-/** «Кот уронил ёлку»: одна купленная вещь разбивается. */
-function dropSomething(pick, rng) {
-  const owned = [];
-  for (const c of CATS) for (const id of pick[c.k] || []) owned.push({ k: c.k, id });
-  if (owned.length === 0) return "Кот уронил ёлку — но ничего не разбилось";
-  const victim = owned[Math.floor(rng.next() * owned.length)];
-  pick[victim.k] = (pick[victim.k] || []).filter((id) => id !== victim.id);
-  return `Кот уронил ёлку — пропала «${itemName(victim.k, victim.id)}»`;
 }
 
 /** Кто-то спасовал или поднял: либо передаём ход, либо закрываем лот. */
