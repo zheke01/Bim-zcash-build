@@ -91,6 +91,9 @@ const MYSTERY_NAME = "Мистери бокс";
 const MYSTERY_CAT = "Сюрприз";
 const BUDGETS = [10, 20, 30];
 const ROUNDS = [2, 3, 4];
+/** Seconds per turn; 0 disables the timer. Mirrors TIMER_OPTIONS in timers.ts. */
+const TIMERS = [0, 10, 15, 20, 30];
+const DEFAULT_TIMER = 15;
 
 const SECRET_EVERY = 3; // каждый третий раунд — тайный
 const BOXES_PER = 3; // примерно каждый третий лот — мистери бокс
@@ -213,6 +216,7 @@ export function setup(players) {
     mode: null, // "local" | "online"
     budget: 20,
     rpp: 3,
+    timerSec: DEFAULT_TIMER,
     entries: [], // регистрации онлайн-игроков: [{id, name}]
     names: [],
     ids: [],
@@ -251,6 +255,7 @@ export function validateAction(state, playerId, action) {
       if (playerId !== s.host) return no("настройки меняет ведущий");
       if (a.budget != null && !BUDGETS.includes(a.budget)) return no("бюджет: 10, 20 или 30");
       if (a.rpp != null && !ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
+      if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       return ok();
     }
 
@@ -260,6 +265,7 @@ export function validateAction(state, playerId, action) {
       if (a.mode !== "local" && a.mode !== "online") return no("неизвестный режим");
       if (!BUDGETS.includes(a.budget)) return no("бюджет: 10, 20 или 30");
       if (!ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
+      if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       if (!Number.isInteger(a.seed) || a.seed < 0) return no("нужна затравка");
       if (a.mode === "local") {
         if (!Array.isArray(a.names) || a.names.length < 2 || a.names.length > 6) {
@@ -580,6 +586,7 @@ export function applyAction(state, playerId, action) {
     case "settings": {
       if (a.budget != null) s.budget = a.budget;
       if (a.rpp != null) s.rpp = a.rpp;
+      if (a.timerSec != null) s.timerSec = a.timerSec;
       return s;
     }
 
@@ -587,6 +594,7 @@ export function applyAction(state, playerId, action) {
       s.seed = a.seed >>> 0;
       s.budget = a.budget;
       s.rpp = a.rpp;
+      s.timerSec = TIMERS.includes(a.timerSec) ? a.timerSec : DEFAULT_TIMER;
       if (a.mode === "local") {
         const names = a.names.slice(0, 6).map(cleanName);
         s.mode = "local";
@@ -728,6 +736,7 @@ export function viewFor(state, playerId) {
     youAreHost: s.host === playerId,
     budget: s.budget,
     rpp: s.rpp,
+    timerSec: s.timerSec ?? DEFAULT_TIMER,
     names: s.names,
     ids: s.ids,
     money: s.money,

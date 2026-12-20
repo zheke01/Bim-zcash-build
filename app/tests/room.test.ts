@@ -43,6 +43,13 @@ async function open(room: string) {
     ws,
     frames,
     next,
+    get last() {
+      for (let i = frames.length - 1; i >= 0; i--) {
+        const frame = frames[i] as { type?: string } | undefined;
+        if (frame?.type === "state") return frame as any;
+      }
+      return null;
+    },
     send: (msg: unknown) => ws.send(JSON.stringify(msg)),
     state: () => next((f) => f?.type === "state", "a state frame"),
     error: () => next((f) => f?.type === "error", "an error frame"),
@@ -471,5 +478,206 @@ describe("storage isolation", () => {
     expect(two.seats).toHaveLength(1);
     expect(two.you).toBe(one.you);
     second.ws.close();
+  });
+});
+
+// ── turn timers, enforced by the room ───────────────────────────────────
+
+type AnySocket = Awaited<ReturnType<typeof open>>;
+
+/** Rewrite persisted fields without going through the game API. */
+async function patchGame(room: string, patch: Record<string, unknown>): Promise<void> {
+  const stub = roomStub(room);
+  await runInDurableObject(stub, async (_instance, state) => {
+    const game = ((await state.storage.get("game")) ?? {}) as Record<string, unknown>;
+    await state.storage.put({ game: { ...game, ...patch } });
+  });
+}
+
+async function startLocalGame(room: string, timerSec: number) {
+  const credential = token();
+  const a = await open(room);
+  await join(a, credential);
+  a.send({
+    type: "action",
+    action: { type: "start", mode: "local", names: ["A", "B"], budget: 20, rpp: 2, seed: 7, timerSec },
+  });
+  await a.next((f) => f.type === "state" && f.view?.phase === "auction", "auction");
+  return { a, credential };
+}
+
+async function startOnlineGame(room: string, timerSec: number) {
+  const a = await open(room);
+  const b = await open(room);
+  await join(a, token());
+  await join(b, token());
+  let mark = a.frames.length;
+  a.send({ type: "action", action: { type: "register", name: "A" } });
+  b.send({ type: "action", action: { type: "register", name: "B" } });
+  await waitNew(a, mark, (f) => f.type === "state" && f.view?.entries?.length === 2, "registered");
+  mark = a.frames.length;
+  a.send({ type: "action", action: { type: "start", mode: "online", budget: 20, rpp: 2, seed: 11, timerSec } });
+  await waitNew(a, mark, (f) => f.type === "state" && f.view?.phase === "auction", "started");
+  return { a, b };
+}
+
+/**
+ * Wait for a frame that arrived after `from`.
+ *
+ * `next()` scans the whole buffer, which is fine for one-shot assertions but
+ * races badly when a scenario sends several actions: an old frame can satisfy
+ * the predicate before the new state arrives. Every multi-step scenario here
+ * marks the buffer first and searches only what is new.
+ */
+async function waitNew(socket: AnySocket, from: number, pred: (f: any) => boolean, label: string) {
+  for (let attempt = 0; attempt < 300; attempt++) {
+    for (let i = from; i < socket.frames.length; i++) {
+      if (pred(socket.frames[i])) return socket.frames[i] as any;
+    }
+    await scheduler.wait(10);
+  }
+  throw new Error(`timeout waiting for ${label}`);
+}
+
+/** Both players pass, the lot resolves, the host advances. */
+async function passLot(a: AnySocket, b: AnySocket): Promise<void> {
+  const index = a.last.view.lot.index;
+  const first = a.last.view.lot.turn === 0 ? a : b;
+  const second = first === a ? b : a;
+
+  let mark = a.frames.length;
+  first.send({ type: "action", action: { type: "pass" } });
+  await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.out.length === 1, "first pass");
+
+  mark = a.frames.length;
+  second.send({ type: "action", action: { type: "pass" } });
+  await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.res !== null, "lot resolved");
+
+  mark = a.frames.length;
+  a.send({ type: "action", action: { type: "next" } });
+  await waitNew(a, mark, (f) => f.type === "state" && (f.view?.phase !== "auction" || f.view?.lot?.index === index + 1), "next lot");
+}
+
+describe("turn timers", () => {
+  it("arms a deadline on start and keeps it across a reconnect", async () => {
+    const room = uniq("timer-arm");
+    const { a, credential } = await startLocalGame(room, 15);
+
+    const first = a.last.view.deadline as number;
+    expect(first).toBeGreaterThan(Date.now() + 10_000);
+
+    a.ws.close();
+    await scheduler.wait(50);
+    const again = await open(room);
+    const frame = await join(again, credential);
+    expect(frame.view.deadline).toBe(first);
+    again.ws.close();
+  });
+
+  it("auto-passes the player whose deadline fires", async () => {
+    const room = uniq("timer-expire");
+    const { a } = await startLocalGame(room, 15);
+    const turn = a.last.view.lot.turn as number;
+
+    await patchGame(room, { turnEndsAt: Date.now() });
+    await fireAlarmNow(room);
+    await scheduler.wait(700);
+
+    const { game } = await readRoom(room);
+    expect(game.state.lot.out).toContain(turn);
+    expect(game.turnEndsAt).toBeGreaterThan(Date.now());
+    a.ws.close();
+  });
+
+  it("does not process the same expiry twice", async () => {
+    const room = uniq("timer-double");
+    const { a } = await startLocalGame(room, 15);
+
+    await patchGame(room, { turnEndsAt: Date.now() });
+    await fireAlarmNow(room);
+    await scheduler.wait(600);
+    const afterFirst = (await readRoom(room)).game.state;
+
+    await fireAlarmNow(room);
+    await scheduler.wait(600);
+    const afterSecond = (await readRoom(room)).game.state;
+
+    expect(afterSecond.lot.out).toEqual(afterFirst.lot.out);
+    expect(afterSecond.lot.turn).toBe(afterFirst.lot.turn);
+    a.ws.close();
+  });
+
+  it("rejects a turn action after the deadline and applies the pass", async () => {
+    const room = uniq("timer-late");
+    const { a } = await startLocalGame(room, 15);
+    const turn = a.last.view.lot.turn as number;
+
+    await patchGame(room, { turnEndsAt: Date.now() - 1_000 });
+    a.send({ type: "action", action: { type: "bid", inc: 1 } });
+    expect((await a.error()).error).toMatch(/время/);
+
+    const { game } = await readRoom(room);
+    expect(game.state.lot.out).toContain(turn);
+    a.ws.close();
+  });
+
+  it("clears the deadline when a lot resolves", async () => {
+    const room = uniq("timer-clear");
+    const { a, b } = await startOnlineGame(room, 15);
+    const index = a.last.view.lot.index;
+    const first = a.last.view.lot.turn === 0 ? a : b;
+    const second = first === a ? b : a;
+
+    let mark = a.frames.length;
+    first.send({ type: "action", action: { type: "pass" } });
+    await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.out.length === 1, "first pass");
+
+    mark = a.frames.length;
+    second.send({ type: "action", action: { type: "pass" } });
+    const resolved = await waitNew(
+      a,
+      mark,
+      (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.res !== null,
+      "resolved",
+    );
+    expect(resolved.view.deadline).toBeNull();
+
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("arms nothing when the timer is disabled", async () => {
+    const room = uniq("timer-off");
+    const { a } = await startLocalGame(room, 0);
+    expect(a.last.view.deadline).toBeNull();
+
+    const { game } = await readRoom(room);
+    expect(game.turnEndsAt).toBeNull();
+    a.ws.close();
+  });
+
+  it("gives an online sealed round one doubled deadline and zeroes the rest", async () => {
+    const room = uniq("timer-sealed");
+    const { a, b } = await startOnlineGame(room, 10);
+
+    await passLot(a, b); // lot 1
+    await passLot(a, b); // lot 2
+
+    const view = a.last.view;
+    expect(view.lot.index).toBe(3);
+    expect(view.lot.secret).toBe(true);
+    const left = (view.deadline as number) - (view.serverNow as number);
+    expect(left).toBeGreaterThan(17_000);
+    expect(left).toBeLessThanOrEqual(20_000);
+
+    await patchGame(room, { turnEndsAt: Date.now() });
+    await fireAlarmNow(room);
+    await scheduler.wait(800);
+
+    const { game } = await readRoom(room);
+    expect(Object.keys(game.state.lot.sealed).length).toBe(2);
+    expect(game.state.lot.res).not.toBeNull();
+    a.ws.close();
+    b.ws.close();
   });
 });

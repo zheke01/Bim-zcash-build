@@ -301,7 +301,43 @@ async function main() {
   // ── spectator ──────────────────────────────────────────────────────────
   console.log("\n(spectator check is covered by the room suite: 7th seat is refused)");
 
-  const failed = results.filter((r) => !r.ok);
+  // ── turn timer: the Worker, not a client, ends an idle turn ────────────
+  // One scenario only: it costs a real 10-second wait, which would otherwise be
+  // paid three times per CI run.
+  if (PLAYERS === 2) {
+    const room = roomName();
+    const p = await connect(room, token()).open();
+    const q = await connect(room, token()).open();
+    await p.waitFor(f => f.type === "state" && f.seats.length === 2, "timer seats");
+
+    await advance([p, q], p, { type: "register", name: "Timer A" }, v => v.entries?.length === 1, "timer register 1");
+    await advance([p, q], q, { type: "register", name: "Timer B" }, v => v.entries?.length === 2, "timer register 2");
+    await advance([p, q], p, { type: "start", mode: "online", budget: 20, rpp: 2, seed: 3, timerSec: 10 }, v => v.phase === "auction", "timer start");
+
+    const view = p.last.view;
+    const budget = view.deadline - view.serverNow;
+    check("views carry a server deadline", typeof view.deadline === "number" && typeof view.serverNow === "number");
+    check("deadline matches the configured duration", budget > 8_000 && budget <= 10_000, String(budget));
+
+    const turnBefore = view.lot.turn;
+    const mark = p.frames.length;
+    const expired = await p.waitFor(
+      f => f.type === "state" && f.view.lot && (f.view.lot.turn !== turnBefore || f.view.lot.res !== null),
+      "auto pass",
+      15_000,
+      mark,
+    );
+    check("the server auto-passes an expired turn", Boolean(expired));
+    check(
+      "the timed-out player is out of the lot",
+      expired.view.lot.out.includes(turnBefore) || expired.view.lot.res !== null,
+      JSON.stringify(expired.view.lot.out),
+    );
+    p.close();
+    q.close();
+  }
+
+  const failed = results.filter(r => !r.ok);
   console.log(`\n${results.length - failed.length}/${results.length} checks passed, run=${RUN}`);
   for (const c of clients) c.close();
   if (failed.length) {

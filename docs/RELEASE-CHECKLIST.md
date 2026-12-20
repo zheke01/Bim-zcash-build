@@ -20,6 +20,7 @@ Use the signed-in private staging site, fresh room codes, and two independent si
 - [ ] Create and join a lobby; the host alone controls settings/start and lobby changes synchronize. Online room codes are 8 characters (local rooms use an additional l prefix), and the lobby shows them without clipping on a 390 px viewport.
 - [ ] A mid-game reload reclaims the same seat and preserves game state.
 - [ ] Check turn gating, budget enforcement, bid increments, passing, lot settlement and auto-advance.
+- [ ] Check the turn timer: only the host can change it, the countdown bar follows server time, an idle turn passes automatically, a sealed round gets double time, and disabling the timer arms nothing.
 - [ ] Verify private picks and mystery-box information are visible only to the intended player.
 - [ ] Confirm sealed amounts remain hidden until all bids are submitted; check correct settlement and ties.
 - [ ] Complete voting, vote changes before the final vote, ties, results and play-again.

@@ -37,6 +37,8 @@ function joinToken() {
 const JOIN_TOKEN = ROOM ? joinToken() : null;
 let ME = null;
 let MY_NAME = read("elka:name") || "";
+/** Смещение серверных часов: считаем остаток от serverNow, а не от своих. */
+let serverOffset = 0;
 
 // ── ёлки и украшения (SVG) ───────────────────────────────────────────────
 
@@ -400,7 +402,7 @@ function landingError(text) {
 function sendLocalStart() {
   if (!launch) return;
   flags.start = true;
-  act({ type: "start", mode: "local", names: launch.names, budget: launch.budget, rpp: launch.rpp, seed: launch.seed });
+  act({ type: "start", mode: "local", names: launch.names, budget: launch.budget, rpp: launch.rpp, seed: launch.seed, timerSec: launch.timerSec ?? 15 });
 }
 
 function startLocal() {
@@ -410,7 +412,7 @@ function startLocal() {
   const rpp = Number($("rpp").value);
   const seed = Math.floor(Math.random() * 2147483647);
   try {
-    sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed }));
+    sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed, timerSec: Number($("timer").value) }));
   } catch { /* ignore */ }
   landingError("");
   location.href = `/?room=${newRoomCode(true)}&local=1`;
@@ -441,6 +443,7 @@ function joinRoom() {
 function onState(msg) {
   lastMsg = msg;
   view = msg.view;
+  if (view && typeof view.serverNow === "number") serverOffset = view.serverNow - Date.now();
 
   if (!view) {
     setScreen(LOCAL || ROOM !== "" ? "lobby" : "landing");
@@ -493,7 +496,7 @@ function render() {
 function renderLobby() {
   const online = view.mode !== "local";
   $("lcode").textContent = ROOM.toUpperCase();
-  $("lset").textContent = `Бюджет $${view.budget} · ${view.rpp} раунда на игрока`;
+  $("lset").textContent = `Бюджет $${view.budget} · ${view.rpp} раунда на игрока · ${view.timerSec ? view.timerSec + " с на ход" : "без таймера"}`;
 
   const list = online ? view.entries : view.names.map((n, i) => ({ id: "L" + i, name: n }));
   $("lplayers").innerHTML =
@@ -504,6 +507,7 @@ function renderLobby() {
   $("lhostbox").hidden = !host;
   $("hbud").value = String(view.budget);
   $("hrpp").value = String(view.rpp);
+  $("htimer").value = String(view.timerSec ?? 15);
   $("lstart").hidden = !host;
   $("lstart").disabled = online ? list.length < 2 : list.length < 2;
   $("lwait").textContent = host
@@ -582,6 +586,29 @@ function nextButton(lot) {
   return `<button type="button" class="next" id="nx">${lot.index < lot.total ? "Следующий раунд" : "К голосованию"} →</button><div class="bid" style="width:100%">сам переключится через пару секунд</div>`;
 }
 
+/**
+ * Полоска таймера. Остаток считается от серверного «сейчас», которое пришло
+ * вместе с видом: перевод локальных часов не влияет ни на показ, ни тем более
+ * на решение сервера о прошедшем ходе.
+ */
+function timerBar(lot) {
+  if (!view || !view.deadline || !view.timerSec || lot.res !== null) return "";
+  return `<div class="tmr" id="tmr"><i id="tmrFill"></i></div><div class="tmr-s" id="tmrLeft"></div>`;
+}
+
+function tickTimer() {
+  const fill = $("tmrFill");
+  if (!fill || !view || !view.deadline || !view.timerSec) return;
+  const left = Math.max(0, view.deadline - (Date.now() + serverOffset));
+  const totalMs = (view.lot && view.lot.secret ? 2 : 1) * view.timerSec * 1000;
+  fill.style.width = Math.min(100, (left / totalMs) * 100).toFixed(1) + "%";
+  const wrap = $("tmr");
+  if (wrap) wrap.classList.toggle("low", left <= 5000);
+  const label = $("tmrLeft");
+  if (label) label.textContent = Math.ceil(left / 1000) + " с";
+}
+setInterval(tickTimer, 200);
+
 function renderBid(lot) {
   const done = lot.res !== null;
   const mine = view.mode === "local" || view.self === lot.turn;
@@ -610,10 +637,12 @@ function renderBid(lot) {
     : nextButton(lot);
 
   $("lot").innerHTML = `${icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ')}
+    ${timerBar(lot)}
     <div class="nm">${esc(lot.name)}</div>
     <div class="bid">${lot.lead !== null ? `Ставка ${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `Ставок пока нет<b>от $1</b>`}</div>
     <div class="acts">${buttons}</div>
     ${whoChips(lot)}`;
+  tickTimer();
 }
 
 /** Тайный раунд: суммы вслепую, видно только сколько человек уже поставили. */
@@ -646,10 +675,12 @@ function renderSecret(lot) {
       : `<div class="hint2">Ждём остальных…</div>`;
 
     $("lot").innerHTML = `${head}
+      ${timerBar(lot)}
       <div class="nm">${esc(lot.name)}</div>
       <div class="bid">тайные ставки: поставили ${lot.sealedCount} из ${lot.sealedTotal}<div class="ticks">${ticks}</div></div>
       ${form}
       ${whoChips(lot)}`;
+    tickTimer();
     return;
   }
 
@@ -769,7 +800,7 @@ document.addEventListener("click", (event) => {
   if (target.id === "oJoin") return joinRoom();
   if (target.id === "lleave") return (location.href = "/");
   if (target.id === "newroom") return (location.href = "/");
-  if (target.id === "lstart") return act({ type: "start", mode: "online", budget: view.budget, rpp: view.rpp, seed: Math.floor(Math.random() * 2147483647) });
+  if (target.id === "lstart") return act({ type: "start", mode: "online", budget: view.budget, rpp: view.rpp, timerSec: Number($("htimer").value), seed: Math.floor(Math.random() * 2147483647) });
   if (target.id === "nx") return act({ type: "next" });
   if (target.id === "sealGo") return submitSeal();
   if (target.id === "endg") {
@@ -806,8 +837,8 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const input = event.target;
-  if (input.id === "hbud" || input.id === "hrpp") {
-    act({ type: "settings", budget: Number($("hbud").value), rpp: Number($("hrpp").value) });
+  if (input.id === "hbud" || input.id === "hrpp" || input.id === "htimer") {
+    act({ type: "settings", budget: Number($("hbud").value), rpp: Number($("hrpp").value), timerSec: Number($("htimer").value) });
   }
 });
 
