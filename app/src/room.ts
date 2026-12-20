@@ -36,6 +36,16 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
+import { idleDeadline, nextAlarmAt, shouldExpireIdle, shouldReschedule } from "./alarm";
+
+/**
+ * Protocol generation of the persisted game.
+ *
+ * Anything without this marker that already holds content (seats or state) was
+ * written by a build that predates the token identity, so its seats can never be
+ * claimed again. Such a room is refused instead of seating a ghost spectator.
+ */
+export const PROTOCOL = 2;
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
 interface Game {
@@ -47,6 +57,22 @@ interface Game {
   state: unknown;
   /** Whatever `logic.isGameOver()` returned once it ended. */
   result: unknown;
+  /** Protocol generation, written by this build; absent on legacy rooms. */
+  protocol?: number;
+  /** Epoch ms of the last write — the idle TTL is measured from here. */
+  lastActivity?: number;
+  /** Epoch ms when the current turn expires; reserved for the turn timer. */
+  turnEndsAt?: number | null;
+}
+
+/**
+ * A room is legacy when it has persisted content but no protocol marker:
+ * seats occupied by identities that can no longer be presented, state written
+ * by the old rules, or both. A completely empty record is adoptable.
+ */
+export function isLegacyRoom(game: Game): boolean {
+  if (game.protocol === PROTOCOL) return false;
+  return game.seats.length > 0 || game.state !== null;
 }
 
 /** connId -> playerId. Persisted: the sockets outlive this object's memory. */
@@ -70,7 +96,15 @@ type Dispatchable = Out[] | { out?: Out[]; wakeIn?: number | null } | void;
  * `seats.push()` would leak into every other room that had not saved yet.
  */
 export function freshGame(): Game {
-  return { status: "waiting", seats: [], state: null, result: null };
+  return {
+    status: "waiting",
+    seats: [],
+    state: null,
+    result: null,
+    protocol: PROTOCOL,
+    lastActivity: 0,
+    turnEndsAt: null,
+  };
 }
 
 /**
@@ -147,8 +181,25 @@ export class Room extends DurableObject<Env> {
     return { game: game ?? freshGame(), conns: conns ?? {} };
   }
 
+  /**
+   * Persist the room and keep its single alarm slot honest.
+   *
+   * `lastActivity` moves on every save, so the idle deadline slides with real
+   * use; the scheduler then picks whichever deadline is earlier — the idle one
+   * or the turn timer's, once that lands.
+   */
   private async save(game: Game, conns: Conns): Promise<void> {
+    game.lastActivity = Date.now();
     await this.ctx.storage.put({ game, conns });
+    await this.scheduleAlarm(game, idleDeadline(game.lastActivity));
+  }
+
+  /** One slot, two deadlines: schedule the earliest and avoid write churn. */
+  private async scheduleAlarm(game: Game, idleAt: number): Promise<void> {
+    const candidate = nextAlarmAt({ turnEndsAt: game.turnEndsAt ?? null, idleAt });
+    if (candidate === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    if (shouldReschedule(current, candidate)) await this.ctx.storage.setAlarm(candidate);
   }
 
   // ── protocol helpers ───────────────────────────────────────────────────
@@ -253,7 +304,20 @@ export class Room extends DurableObject<Env> {
    */
   override async alarm(): Promise<void> {
     try {
-      await this.dispatch(await this.onWake());
+      const { game } = await this.load();
+      const now = Date.now();
+      const connected = this.ctx.getWebSockets().length;
+
+      // Only an empty room is ever deleted; a live one just re-arms.
+      if (shouldExpireIdle({ lastActivity: game.lastActivity ?? 0, connected }, now)) {
+        await this.ctx.storage.deleteAll();
+        return;
+      }
+
+      // The turn-expiry branch (timer PR) runs before this point and moves the
+      // deadline forward; here we only push the idle deadline.
+      const from = connected > 0 ? now : (game.lastActivity ?? now);
+      await this.scheduleAlarm(game, idleDeadline(from));
     } catch (err) {
       console.error("room alarm failed:", err instanceof Error ? err.stack : String(err));
     }
@@ -274,6 +338,12 @@ export class Room extends DurableObject<Env> {
     // Only knowledge of the secret credential reclaims a seat. A public
     // player ID cannot be used as a credential, and identity is socket-bound.
     if (msg.type === "join" && joinId !== null) {
+      // A room written before the token identity keeps seats nobody can claim.
+      // Refuse it before touching conns, seats or storage: the client gets a
+      // clear reason instead of becoming a spectator of a frozen game.
+      if (isLegacyRoom(game)) {
+        return this.error(connId, "room from an older version");
+      }
       if (conns[connId] && conns[connId] !== joinId) {
         return this.error(connId, "cannot change identity");
       }
@@ -318,11 +388,6 @@ export class Room extends DurableObject<Env> {
     game.result = null;
     await this.save(game, conns);
     return this.broadcast(game, conns);
-  }
-
-  /** Turn-based games schedule no timers; override for real-time loops. */
-  private async onWake(): Promise<Dispatchable> {
-    return [];
   }
 
   // ── fan-out ────────────────────────────────────────────────────────────

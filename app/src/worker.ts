@@ -31,7 +31,6 @@ const WS_PREFIX = "/ws";
  * The legacy shapes exist only while old clients are still cached; they are
  * removed 30 days after the cutover (see docs/RELEASE-CHECKLIST.md).
  */
-const DEFAULT_ROOM = "main";
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
@@ -47,9 +46,16 @@ export default {
         return new Response("origin not allowed", { status: 403 });
       }
       const raw = url.pathname.slice(WS_PREFIX.length).replace(/^\/+/, "");
-      // Trailing-slash and bare `/ws` both mean the default room, matching the
-      // previous engine's shard naming.
-      const room = raw === "" ? DEFAULT_ROOM : raw;
+      // A room name is required, and the old shared shard is retired: `/ws` and
+      // `/ws/main` used to funnel every anonymous client into one Durable
+      // Object, which is both an abuse surface and a privacy one.
+      if (raw === "") {
+        return new Response("room name required", { status: 400 });
+      }
+      if (raw === "main") {
+        return new Response("reserved room name", { status: 400 });
+      }
+      const room = raw;
       if (!isRoomCode(room)) {
         return new Response("invalid room name", { status: 400 });
       }

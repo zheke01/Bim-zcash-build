@@ -6,11 +6,11 @@
  * Правила аукциона живут в logic.test.ts.
  */
 
-import { SELF } from "cloudflare:test";
+import { env, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 /** Open a socket to a room and collect frames as they arrive. */
-async function open(room = "main") {
+async function open(room: string) {
   const res = await SELF.fetch(`https://game.test/ws/${room}`, {
     headers: { Upgrade: "websocket" },
   });
@@ -97,6 +97,13 @@ describe("routing", () => {
     for (const name of ["abc", "abcdefg", "abcdefghi", "xabcdefghi", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1x"]) {
       const res = await SELF.fetch(`https://game.test/ws/${name}`, { headers: { Upgrade: "websocket" } });
       expect(res.status, name).toBe(400);
+    }
+  });
+
+  it("refuses the retired default room", async () => {
+    for (const path of ["/ws", "/ws/main"]) {
+      const res = await SELF.fetch(`https://game.test${path}`, { headers: { Upgrade: "websocket" } });
+      expect(res.status, path).toBe(400);
     }
   });
 
@@ -250,5 +257,197 @@ describe("security", () => {
     const closed = new Promise<number>(resolve => a.ws.addEventListener("close", event => resolve(event.code)));
     for (let i = 0; i < 81; i++) a.send({ type: "invalid" });
     expect(await closed).toBe(1008);
+  });
+});
+
+// ── legacy rooms, idle expiry, storage isolation ─────────────────────────
+
+/**
+ * A room record as written before the token identity: occupied seats, no
+ * protocol marker. Its seat ids can never be presented again, so the room must
+ * refuse joins instead of seating a ghost spectator.
+ */
+const LEGACY_GAME = { status: "waiting", seats: ["pja1b2c3d4"], state: null, result: null };
+
+async function seedRoom(room: string, game: unknown): Promise<void> {
+  const stub = roomStub(room);
+  await runInDurableObject(stub, async (_instance, state) => {
+    await state.storage.put({ game, conns: {} });
+  });
+}
+
+/** The test runtime types `env` loosely; the Worker's bindings are the real shape. */
+function roomStub(room: string) {
+  const bindings = env as unknown as { ROOMS: DurableObjectNamespace };
+  return bindings.ROOMS.get(bindings.ROOMS.idFromName(room));
+}
+
+async function readRoom(room: string): Promise<{ game: any; alarm: number | null }> {
+  const stub = roomStub(room);
+  return runInDurableObject(stub, async (_instance, state) => ({
+    game: ((await state.storage.get("game")) ?? null) as any,
+    alarm: await state.storage.getAlarm(),
+  }));
+}
+
+async function fireAlarmNow(room: string): Promise<void> {
+  const stub = roomStub(room);
+  await runInDurableObject(stub, async (_instance, state) => {
+    await state.storage.setAlarm(Date.now());
+  });
+}
+
+describe("legacy persisted rooms", () => {
+  it("refuses a room with occupied seats and a null game state", async () => {
+    const room = uniq("legacy-null");
+    await seedRoom(room, LEGACY_GAME);
+
+    const a = await open(room);
+    a.send({ type: "join", token: token() });
+    expect((await a.error()).error).toMatch(/older version/);
+
+    // Nothing written: no conns entry, no extra seat, no lastActivity stamp.
+    const after = await readRoom(room);
+    expect(after.game).toEqual(LEGACY_GAME);
+    a.ws.close();
+  });
+
+  it("refuses a legacy room that also carries old game state", async () => {
+    const room = uniq("legacy-state");
+    await seedRoom(room, { ...LEGACY_GAME, state: { phase: "auction", ids: ["L0", "L1"] } });
+
+    const a = await open(room);
+    a.send({ type: "join", token: token() });
+    expect((await a.error()).error).toMatch(/older version/);
+    a.ws.close();
+  });
+
+  it("refuses a room whose seats were written before seats were hashed", async () => {
+    const room = uniq("legacy-rollback");
+    await seedRoom(room, { status: "playing", seats: ["pja1b2c3d4", "pja1b2c3d5"], state: null, result: null });
+
+    const a = await open(room);
+    a.send({ type: "join", token: token() });
+    expect((await a.error()).error).toMatch(/older version/);
+    a.ws.close();
+  });
+
+  it("adopts an empty room and stamps the current protocol", async () => {
+    const room = uniq("legacy-empty");
+    const a = await open(room);
+    const first = await join(a);
+    expect(first.status).toBe("playing");
+
+    const after = await readRoom(room);
+    expect(after.game.protocol).toBe(2);
+    expect(after.game.seats).toHaveLength(1);
+    expect(after.game.lastActivity).toBeGreaterThan(0);
+    a.ws.close();
+  });
+
+  it("accepts a current-protocol room that already has seats", async () => {
+    const room = uniq("current-seats");
+    await seedRoom(room, { status: "waiting", seats: ["pja1b2c3d4"], state: null, result: null, protocol: 2 });
+
+    const a = await open(room);
+    const first = await join(a);
+    expect(first.seats.length).toBe(2);
+    a.ws.close();
+  });
+});
+
+describe("idle expiry", () => {
+  it("schedules an idle alarm when the room is written", async () => {
+    const room = uniq("alarm-schedule");
+    const a = await open(room);
+    await join(a);
+
+    const { alarm } = await readRoom(room);
+    expect(alarm).not.toBeNull();
+    const ahead = (alarm ?? 0) - Date.now();
+    expect(ahead).toBeGreaterThan(23 * 60 * 60 * 1000);
+    expect(ahead).toBeLessThanOrEqual(24 * 60 * 60 * 1000 + 5_000);
+    a.ws.close();
+  });
+
+  it("deletes an idle room when the alarm fires", async () => {
+    const room = uniq("alarm-expire");
+    await seedRoom(room, {
+      status: "waiting",
+      seats: ["pja1b2c3d4"],
+      state: null,
+      result: null,
+      protocol: 2,
+      lastActivity: Date.now() - 25 * 60 * 60 * 1000,
+    });
+
+    await fireAlarmNow(room);
+    await scheduler.wait(700);
+
+    const after = await readRoom(room);
+    expect(after.game).toBeNull();
+    expect(after.alarm).toBeNull();
+  });
+
+  it("keeps a room that still has a socket, however old its state", async () => {
+    const room = uniq("alarm-live");
+    await seedRoom(room, {
+      status: "waiting",
+      seats: ["pja1b2c3d4"],
+      state: null,
+      result: null,
+      protocol: 2,
+      lastActivity: Date.now() - 25 * 60 * 60 * 1000,
+    });
+
+    // A connected socket keeps the room alive even before it sends a join.
+    const a = await open(room);
+    await fireAlarmNow(room);
+    await scheduler.wait(700);
+
+    const after = await readRoom(room);
+    expect(after.game).not.toBeNull();
+    expect(after.alarm).not.toBeNull();
+    a.ws.close();
+  });
+});
+
+describe("storage isolation", () => {
+  it("keeps two rooms' records independent", async () => {
+    const roomA = uniq("iso-a");
+    const roomB = uniq("iso-b");
+
+    const a = await open(roomA);
+    const seatA = await join(a);
+    const b = await open(roomB);
+    const seatB = await join(b);
+
+    const left = await readRoom(roomA);
+    const right = await readRoom(roomB);
+
+    expect(left.game.seats).toHaveLength(1);
+    expect(right.game.seats).toHaveLength(1);
+    expect(left.game.seats[0]).not.toBe(right.game.seats[0]);
+    expect(seatA.you).not.toBe(seatB.you);
+
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("reclaims the same seat on reconnect without adding one", async () => {
+    const room = uniq("reconnect");
+    const credential = token();
+
+    const first = await open(room);
+    const one = await join(first, credential);
+    first.ws.close();
+    await scheduler.wait(50);
+
+    const second = await open(room);
+    const two = await join(second, credential);
+
+    expect(two.seats).toHaveLength(1);
+    expect(two.you).toBe(one.you);
+    second.ws.close();
   });
 });

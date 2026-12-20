@@ -17,7 +17,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { freshGame } from "../src/room";
+import { freshGame, PROTOCOL } from "../src/room";
 
 describe("fresh room state", () => {
   it("is a new object every call", () => {
@@ -35,6 +35,14 @@ describe("fresh room state", () => {
 
   it("starts empty and waiting", () => {
     const g = freshGame();
-    expect(g).toEqual({ status: "waiting", seats: [], state: null, result: null });
+    expect(g).toEqual({
+      status: "waiting",
+      seats: [],
+      state: null,
+      result: null,
+      protocol: PROTOCOL,
+      lastActivity: 0,
+      turnEndsAt: null,
+    });
   });
 });
