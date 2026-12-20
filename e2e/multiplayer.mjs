@@ -37,7 +37,27 @@ const SEED = Number(flag("seed", "20261220"));
 if (!Number.isInteger(PLAYERS) || PLAYERS < 2 || PLAYERS > 6 || !Number.isInteger(SEED) || SEED < 0 || SEED > 2147483647) {
   throw new Error("Use 2–6 players and a nonnegative 31-bit integer seed");
 }
-const RUN = `ci-${crypto.randomUUID()}`;
+const RUN = `run-${crypto.randomUUID().slice(0, 8)}`; // log label only, never a room name
+
+/**
+ * Room names must satisfy the Worker's exact format: 8 lowercase characters,
+ * the first a letter. Uniqueness is kept in-process so two scenarios in one run
+ * never share a room.
+ */
+const usedRooms = new Set();
+function roomName() {
+  for (;;) {
+    const code =
+      "c" +
+      [...crypto.getRandomValues(new Uint8Array(7))]
+        .map((b) => "0123456789abcdefghijklmnopqrstuvwxyz"[b % 36])
+        .join("");
+    if (!usedRooms.has(code)) {
+      usedRooms.add(code);
+      return code;
+    }
+  }
+}
 const sockets = new Set();
 
 const results = [];
@@ -133,15 +153,16 @@ async function denied(client, action, pattern, label) {
 }
 
 async function main() {
-  const preflight = await fetch(BASE + "/ws/ci-preflight", {redirect: "manual"});
+  const preflight = await fetch(BASE + "/ws/" + encodeURIComponent(roomName()), { redirect: "manual" });
   if (preflight.status !== 426) throw new Error(`WebSocket preflight failed: HTTP ${preflight.status}; no rooms created`);
   console.log(`base=${BASE} players=${PLAYERS} seed=${SEED} run=${RUN}\n`);
 
   const tokens = Array.from({ length: PLAYERS }, () => token());
   const ids = await Promise.all(tokens.map(seatId));
   const clients = [];
+  const gameRoom = roomName();
   for (let i = 0; i < PLAYERS; i++) {
-    const client = await connect(`${RUN}-main`, tokens[i]).open();
+    const client = await connect(gameRoom, tokens[i]).open();
     clients.push(client);
     await client.waitFor(f => f.type === "state" && f.seats.length === i + 1, "seat joined");
   }
@@ -248,13 +269,13 @@ async function main() {
   check("voting revealed every tree", finalFrame.view.picks.every((p) => p !== null));
 
   // ── auth semantics ─────────────────────────────────────────────────────
-  const bad = await connect(`${RUN}-auth`, "not-a-token");
+  const bad = await connect(roomName(), "not-a-token");
   await bad.open();
   await bad.waitFor(f => f.type === "error" && /credential/.test(f.error || ""), "invalid credential");
   check("invalid join credential is refused", !bad.last);
   bad.close();
 
-  const sameRoom = `${RUN}-dup`;
+  const sameRoom = roomName();
   const a = await connect(sameRoom, tokens[0]).open();
   await a.waitFor((f) => f.type === "state", "seat 1");
   const b = await connect(sameRoom, tokens[0]).open();
@@ -268,10 +289,10 @@ async function main() {
   b.close();
 
   // ── room isolation inside one deployment ───────────────────────────────
-  const roomA = await connect(`${RUN}-iso-a`, token()).open();
+  const roomA = await connect(roomName(), token()).open();
   await roomA.waitFor((f) => f.type === "state", "room A");
   await advance([roomA], roomA, {type: "start", mode: "local", names: ["A1", "A2"], budget: 20, rpp: 2, seed: 7}, v => v.phase === "auction", "room A started");
-  const roomB = await connect(`${RUN}-iso-b`, token()).open();
+  const roomB = await connect(roomName(), token()).open();
   await roomB.waitFor((f) => f.type === "state", "room B");
   check("a different room code has its own state", roomB.last.view.phase === "lobby", roomB.last.view.phase);
   roomA.close();

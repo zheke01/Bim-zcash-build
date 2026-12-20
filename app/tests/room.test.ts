@@ -57,9 +57,18 @@ async function join(socket: Awaited<ReturnType<typeof open>>, credential = token
   return await socket.state();
 }
 let seq = 0;
-function uniq(label: string): string {
+/**
+ * A valid room name for this test, unique per call.
+ *
+ * The Worker accepts exactly an 8-character name (`^[a-z][a-z0-9]{7}$`) or the
+ * two legacy shapes, so the label is kept only for readability and the name
+ * itself is generated: "c" + 4 random + a per-run counter.
+ */
+function uniq(_label: string): string {
   seq += 1;
-  return `${label}-${seq}-${crypto.randomUUID().slice(0, 6)}`;
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const body = [...crypto.getRandomValues(new Uint8Array(4))].map((b) => alphabet[b % 36]).join("");
+  return `c${body}${seq.toString(36).padStart(3, "0").slice(-3)}`;
 }
 
 describe("routing", () => {
@@ -73,6 +82,22 @@ describe("routing", () => {
       headers: { Upgrade: "websocket" },
     });
     expect(res.status).not.toBe(101);
+  });
+
+  it("accepts exactly the new and legacy room shapes", async () => {
+    for (const name of ["abcdefgh", "abcd", "labcd"]) {
+      const res = await SELF.fetch(`https://game.test/ws/${name}`, { headers: { Upgrade: "websocket" } });
+      expect(res.status, name).toBe(101);
+      res.webSocket?.accept();
+      res.webSocket?.close();
+    }
+  });
+
+  it("rejects every name outside those exact shapes", async () => {
+    for (const name of ["abc", "abcdefg", "abcdefghi", "labcdefgh", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1x"]) {
+      const res = await SELF.fetch(`https://game.test/ws/${name}`, { headers: { Upgrade: "websocket" } });
+      expect(res.status, name).toBe(400);
+    }
   });
 
   it("404s a non-asset, non-ws path for a non-HTML request", async () => {

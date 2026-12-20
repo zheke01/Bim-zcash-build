@@ -118,7 +118,7 @@
       .joinrow button { background: var(--gold); color: #3a2a00; font-weight: 700; padding: 0 20px; }
       .err { color: var(--red); font-weight: 500; min-height: 1.2em; margin: 8px 0 0; font-size: 14px; }
 
-      .code { font: 800 clamp(44px, 12vw, 64px)/1 Rubik, sans-serif; letter-spacing: .15em; color: var(--red); margin: 6px 0; text-align: center; }
+      .code { font: 800 clamp(26px, 8vw, 48px)/1 Rubik, sans-serif; letter-spacing: .09em; color: var(--red); margin: 6px 0; text-align: center; overflow-wrap: anywhere; }
       #lplayers { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
       #lplayers li { padding: 6px 14px; border-radius: 99px; background: light-dark(#efe6da, #244a3b); }
       .ghost { background: transparent; color: var(--mut); border: 2px solid #d9cfc2; padding: 0 18px; margin-top: 10px; width: 100%; }
@@ -234,7 +234,7 @@
           <input id="oname" maxlength="14" placeholder="Например, Газиза" autocomplete="nickname" />
           <button class="big" id="oCreate" type="button">Создать комнату</button>
           <div class="joinrow">
-            <input id="ocode" maxlength="4" placeholder="Код комнаты" aria-label="Код комнаты" autocapitalize="characters" />
+            <input id="ocode" maxlength="8" placeholder="Код комнаты" aria-label="Код комнаты" autocapitalize="characters" />
             <button id="oJoin" type="button">Войти</button>
           </div>
         </div>

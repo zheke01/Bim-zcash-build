@@ -12,7 +12,7 @@ const base = 'http://127.0.0.1:8787';
     await host.goto(base); await host.locator('#mOnline').click(); await host.locator('#oname').fill('QA Host'); await host.locator('#oCreate').click();
     await host.locator('#lplayers').getByText('QA Host').waitFor();
     const code=(await host.locator('#lcode').innerText()).trim();
-    assert.match(code,/^[A-Z0-9]{4}$/); assert.equal(await host.locator('#stagingBadge').count(),0);
+    assert.match(code,/^[A-Z0-9]{8}$/); assert.equal(await host.locator('#stagingBadge').count(),0);
     console.log('PASS host creates lobby');
     await guest.goto(base);await guest.locator('#mOnline').click();await guest.locator('#oname').fill('QA Guest');await guest.locator('#ocode').fill(code);await guest.locator('#oJoin').click();
     await host.locator('#lplayers').getByText('QA Guest').waitFor(); await guest.locator('#lplayers').getByText('QA Host').waitFor();

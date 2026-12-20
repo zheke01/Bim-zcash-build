@@ -20,9 +20,18 @@ const WS_PREFIX = "/ws";
 /**
  * A room name comes from the URL, so it is untrusted: it is used as a Durable
  * Object name, and an unbounded or exotic value would let anyone mint unlimited
- * rooms with unreadable ids. Restrict it to a short, boring label.
+ * rooms with unreadable ids.
+ *
+ * Two exact formats are accepted, nothing else:
+ *   new    8 lowercase characters, first a letter   ^[a-z][a-z0-9]{7}$
+ *   legacy 4 characters, or 5 with the old local "l" prefix
+ *
+ * The legacy shapes exist only while old clients are still cached; they are
+ * removed 30 days after the cutover (see docs/RELEASE-CHECKLIST.md).
  */
-const ROOM_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const NEW_ROOM_RE = /^[a-z][a-z0-9]{7}$/;
+const LEGACY_ROOM_RE = /^(?:[a-z0-9]{4}|l[a-z0-9]{4})$/;
+const isValidRoom = (name: string): boolean => NEW_ROOM_RE.test(name) || LEGACY_ROOM_RE.test(name);
 const DEFAULT_ROOM = "main";
 
 export default {
@@ -42,7 +51,7 @@ export default {
       // Trailing-slash and bare `/ws` both mean the default room, matching the
       // previous engine's shard naming.
       const room = raw === "" ? DEFAULT_ROOM : raw;
-      if (!ROOM_RE.test(room)) {
+      if (!isValidRoom(room)) {
         return new Response("invalid room name", { status: 400 });
       }
       // One DO instance per room name. Same name anywhere in the world = same

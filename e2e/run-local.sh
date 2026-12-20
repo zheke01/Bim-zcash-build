@@ -19,7 +19,7 @@ setsid bun run dev --local --ip 127.0.0.1 --port 8787 --inspector-port 9229 --pe
 pid=$!
 ready=false
 for _ in $(seq 1 40); do
-  status=$(curl --noproxy '*' --max-time 2 -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/ws/ci-preflight || true)
+  status=$(curl --noproxy '*' --max-time 2 -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/ws/preflght || true)
   if [[ "$status" == 426 ]]; then ready=true; break; fi
   if ! kill -0 "$pid" 2>/dev/null; then break; fi
   sleep 1
