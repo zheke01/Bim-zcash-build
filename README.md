@@ -172,7 +172,7 @@ bash e2e/run-local.sh node ../e2e/browser/smoke.cjs
 
 Automated coverage includes game and auction rules, room isolation, seat identity, timer expiry, sealed-bid privacy, reconnects, mobile layout, asset fingerprints and the simulated Zcash deposit/prize/refund lifecycle.
 
-CI uses temporary local Worker storage, never deploys a website and never sends a transaction.
+CI uses temporary local Worker storage, never deploys a website and never sends a transaction. The scripted multiplayer harness refuses production targets.
 
 ## Repository Layout
 
@@ -208,6 +208,10 @@ ARCHITECTURE.md        Detailed technical architecture
 - Original Build-a-Tree prototype developed with Claude as an AI pair programmer.
 - This multiplayer version ports the project's art and gameplay to an authoritative Worker runtime, with expanded tests and testnet-only payment features.
 
+## Contribution and Deployment
+
+Use topic branches and reviewed pull requests. `main` is the source of truth, and `staging` is a separately mirrored candidate. Deployment requires separate owner approval and exact-revision verification. Do not commit credentials, wallet secrets, local-storage exports or build output.
+
 ## Documentation
 
 - [Game rules and catalogue](docs/GAME.md)
@@ -215,6 +219,8 @@ ARCHITECTURE.md        Detailed technical architecture
 - [Architecture](ARCHITECTURE.md)
 - [Release checklist](docs/RELEASE-CHECKLIST.md)
 - [End-to-end testing](e2e/README.md)
+- [Demo and submission guide](docs/DEMO.md)
+- [Security review and residual risks](docs/SECURITY-REVIEW.md)
 
 ---
 

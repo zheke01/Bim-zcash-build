@@ -605,3 +605,62 @@ describe("catalogue and non-destructive mystery boxes", () => {
     expect(rare).toBe(true);
   });
 });
+
+describe("full-game deterministic regression matrix",()=>{
+  for(const n of [2,3,4,5,6]) for(const mode of ["local","online"]) {
+    it(`completes seeded ${mode} games with ${n} players, conserving budgets and inventory`,()=>{
+      const names=Array.from({length:n},(_,i)=>"P"+i);
+      for(const seed of [0,1,42,2147483647]){
+        const budget=10+seed%21, rpp=2+seed%3;
+        let s=mode==="online"?onlineGame(names,budget,rpp,seed):localGame(names,budget,rpp,seed);
+        const host=s.host;
+        const act=(id:string,a:Any)=>{
+          const before=JSON.stringify(s);
+          const result=play(s,id,a);
+          expect(JSON.stringify(s)).toBe(before);
+          expect(applyAction(s,id,a)).toEqual(result);
+          // Acquired objects must never disappear; cash is integer and nonincreasing.
+          s.picks.forEach((pick:Any,i:number)=>{
+            for(const [k,items] of Object.entries(pick)){
+              if(Array.isArray(items)) for(const item of items) expect(result.picks[i][k]).toContain(item);
+            }
+          });
+          result.money.forEach((cash:number,i:number)=>{
+            expect(Number.isInteger(cash)&&cash>=0&&cash<=s.money[i]).toBe(true);
+          });
+          s=result;
+        };
+        let actions=0;
+        while(s.phase==="auction"){
+          expect(++actions).toBeLessThan(600);
+          const lot=s.lot;
+          if(mode==="online"){
+            const spectator=viewFor(s,"spectator");
+            expect(spectator.picks.every((p:Any)=>p===null)).toBe(true);
+            if(lot.secret&&lot.res===null) expect(spectator.lot.sealed).toEqual([]);
+          }
+          if(lot.res!==null){act(host,{type:"next"});continue;}
+          if(lot.secret){
+            const i=s.ids.findIndex((_:string,i:number)=>!(i in lot.sealed));
+            expect(i).toBeGreaterThanOrEqual(0);
+            const amount=(i+seed)%3===0?0:Math.min(s.money[i],lot.sp+1);
+            act(mode==="local"?host:s.ids[i],{type:"seal",amount:amount<lot.sp?0:amount,voter:i});
+          } else {
+            const id=mode==="local"?host:s.ids[lot.turn];
+            const bid={type:"bid",inc:1};
+            act(id,(actions+seed)%3!==0&&validateAction(s,id,bid).ok?bid:{type:"pass"});
+          }
+        }
+        expect(s.phase).toBe("voting");
+        for(let i=0;i<n;i++){
+          const id=mode==="local"?host:s.ids[i];
+          expect(validateAction(s,id,{type:"vote",voter:i,target:i}).ok).toBe(false);
+          act(id,{type:"vote",voter:i,target:(i+1)%n});
+        }
+        expect(s.phase).toBe("done");
+        expect(isGameOver(s).over).toBe(true);
+        expect(viewFor(s,"spectator").picks.every((p:Any)=>p!==null)).toBe(true);
+      }
+    });
+  }
+});
