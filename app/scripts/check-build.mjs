@@ -27,3 +27,11 @@ try {
 }
 assert.equal(await version(), baseline, "original build must be restored");
 console.log("release fingerprint regression checks passed");
+
+// No mainnet address literal in the shipped JS or HTML. Runtime guards also
+// reject mainnet input; this scan is a defense against accidental fixtures.
+for (const path of ["dist/client/client.js", "dist/client/index.html", "dist/worker/index.js"]) {
+  const code = await readFile(path, "utf8");
+  assert.doesNotMatch(code, /(?:\bu1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{50,}|\bzs1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{60,}|\bt[13][1-9A-HJ-NP-Za-km-z]{33}\b)/, path);
+}
+console.log("testnet-only release scan passed");

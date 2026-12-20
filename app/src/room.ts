@@ -37,6 +37,8 @@ import type { Env } from "./env";
 import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
 import { idleDeadline, nextAlarmAt, shouldExpireIdle, shouldReschedule } from "./alarm";
+import { paymentAction, paymentView, paymentStartError, lockPot, finishPot, type PaymentGame, type Pot } from "./payments";
+import { testnetAddress } from "./zcash";
 import { armDeadline, expiryActions, isTurnDue, turnKey, type TimerState } from "./timers";
 
 /**
@@ -70,6 +72,8 @@ interface Game {
   turnEndsAt?: number | null;
   /** Unique identity of the current auction decision, including untimed turns. */
   turnId?: string | null;
+  /** Optional additive testnet payment session, separate from auction state. */
+  payment?: Pot;
 }
 
 /**
@@ -289,7 +293,7 @@ export class Room extends DurableObject<Env> {
         you: playerId,
         connected,
         view: game.state
-          ? { ...(logic.viewFor(game.state, playerId) as Record<string, unknown>), deadline, serverNow: now, turnId: game.turnId ?? null }
+          ? { ...(logic.viewFor(game.state, playerId) as Record<string, unknown>), deadline, serverNow: now, turnId: game.turnId ?? null, payment: paymentView(game.payment, game.state as PaymentGame, playerId) }
           : null,
         result: game.result,
         meta: META,
@@ -410,6 +414,11 @@ export class Room extends DurableObject<Env> {
 
     // Hash before loading state: never yield to non-storage I/O mid-mutation.
     const joinId = msg.type === "join" ? await publicPlayerId(msg.token) : null;
+    // Async checksum verification before state load, just like token hashing.
+    const candidate = msg.type === "action" && msg.action && typeof msg.action === "object"
+      ? msg.action as Record<string, unknown> : null;
+    const address = candidate?.type === "pay_config" || candidate?.type === "pay_address"
+      ? await testnetAddress(candidate.address) : null;
     let { game, conns } = await this.load();
 
     // Refuse actions from sockets that survived a deployment as well as joins.
@@ -452,8 +461,20 @@ export class Room extends DurableObject<Env> {
     if (game.protocol !== PROTOCOL || !playerId) return this.error(connId, "join first");
 
     if (msg.type === "action") {
-      if (game.status !== "playing") return this.error(connId, "game is not in progress");
       if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot act");
+      if (candidate && typeof candidate.type === "string" && candidate.type.startsWith("pay_")) {
+        if (!game.state) return this.error(connId, "game is not in progress");
+        const result = paymentAction(game.payment, game.state as PaymentGame, playerId, candidate, address, crypto.randomUUID());
+        if (!result.ok) return this.error(connId, result.error);
+        game.payment = result.pot;
+        await this.save(game, conns);
+        return this.broadcast(game, conns);
+      }
+      if (game.status !== "playing") return this.error(connId, "game is not in progress");
+      if (candidate?.type === "start") {
+        const error = paymentStartError(game.payment, candidate.mode);
+        if (error) return this.error(connId, error);
+      }
 
       // A turn action that arrives after its deadline loses to the clock: apply
       // the automatic move, persist it, and tell this client the turn is gone.
@@ -483,6 +504,8 @@ export class Room extends DurableObject<Env> {
       }
       const before = turnKey(game.state as TimerState);
       game.state = logic.applyAction(game.state, playerId, msg.action);
+      if (game.payment && candidate?.type === "start") game.payment = lockPot(game.payment, game.state as PaymentGame);
+      if (game.payment) game.payment = finishPot(game.payment, game.state as PaymentGame);
       this.armTimer(game, before);
       const end = logic.isGameOver(game.state);
       if (end.over) {
@@ -496,6 +519,10 @@ export class Room extends DurableObject<Env> {
     // msg.type === "reset"
     if (game.seats[0] !== playerId) return this.error(connId, "only the host can reset");
     if (game.status !== "over") return this.error(connId, "game must be finished before reset");
+    if (game.payment && !game.payment.settlement?.reported) {
+      return this.error(connId, "Report testnet prize payment before resetting");
+    }
+    delete game.payment;
     const enough = game.seats.length >= META.minPlayers;
     game.state = enough ? logic.setup(game.seats) : null;
     game.status = enough ? "playing" : "waiting";

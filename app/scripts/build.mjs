@@ -68,6 +68,11 @@ if (!clientBundle.success) {
 
 await rm(resolve(clientDir, "room-code.js"), { force: true });
 await rm(resolve(clientDir, "audio.js"), { force: true });
+await rm(resolve(clientDir, "payment-ui.js"), { force: true });
+// Keep license notices accessible; the encoder modules live inside client.js.
+for (const file of await readdir(resolve(clientDir, "vendor/qr"))) {
+  if (file.endsWith(".js")) await rm(resolve(clientDir, "vendor/qr", file));
+}
 await rm(resolve(clientDir, "audio.d.ts"), { force: true });
 await rm(resolve(clientDir, "room-code.d.ts"), { force: true });
 

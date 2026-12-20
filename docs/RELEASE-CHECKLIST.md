@@ -63,3 +63,10 @@ Cutover day is the day the 8/9-character client is live on production (`T0`). Th
 - [ ] Do **not** remove the legacy-room refusal in `app/src/room.ts` at the same time. It also protects rooms that were created before this release and still sit in storage; only expiry retires those.
 
 Timer release: auction bid/pass/seal messages must carry the current view’s opaque `turnId` (also in untimed mode); stale or missing ids are refused. Open tabs on the previous client must reload. Current protocol-3 games preserve the same deadline and decision id on reconnect. Earlier protocol generations are refused; their outdated turn alarms are ignored in favor of idle retirement.
+
+### Optional testnet pot acceptance (Phase 8, no real transactions)
+- Run free local and online games; no payment required. Test with only synthetic addresses and simulated claims.
+- Reject mainnet, bad checksum, duplicate address, forged host actions, stale session refs; pending claims block start; eligibility and amount locked at start.
+- Verify local QR, copied ZIP-321 request, manual confirmation disclosure; never click wallet links in automated tests.
+- Check integer fee/split/ties, no self-transfer, unpaid excluded, host-only payout destinations, refund cancellation and guarded reset.
+- Do not roll back while any pot is open; reconcile manually and keep independent records before TTL expiry. A deployment does not erase rooms. Do not publish or deploy without owner approval.

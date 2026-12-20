@@ -89,6 +89,46 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(await guest.locator('#again').isVisible(),false);
     await host.locator('#again').click();await host.locator('#lobby').waitFor();
     console.log('PASS voting/results and host-only reset');
+    // Testnet-only simulation: never open a wallet, access a chain, or send funds.
+    const A='tm9ofD7kHR7AF8MsJomEzLqGcrLCBkD9gDj', B='tm9ty64b2UE2PWqVH1NN7hBmZr27U771NKY';
+    host.on('dialog',dialog=>dialog.accept()); guest.on('dialog',dialog=>dialog.accept());
+    await host.locator('#lplayers').getByText('QA Host').waitFor();
+    await host.locator('#lplayers').getByText('QA Guest').waitFor();
+    await host.locator('#lpayment #payaddr').fill(A);
+    await host.locator('#payamount').fill('0.01');
+    await host.locator('[data-pay="config"]').click();
+    await guest.locator('#lpayment #payaddr').fill(B);
+    await guest.locator('[data-pay="address"]').click();
+    await guest.locator('canvas.payqr').waitFor();
+    assert.equal(await guest.locator('.payuri').inputValue(),'zcash:'+A+'?amount=0.01');
+    assert.ok(await guest.locator('canvas.payqr').evaluate(el=>{
+      const ctx=el.getContext('2d'); const data=ctx.getImageData(0,0,el.width,el.height).data;
+      return el.width>80 && data[0]===255 && data.some((n,i)=>i%4===0&&n===0);
+    }));
+    assert.ok(await guest.locator('#lpayment').innerText().then(t=>t.includes('TESTNET')));
+    await guest.locator('[data-pay="claim"]').click();
+    await host.locator('[data-pay="confirm"]').waitFor();
+    assert.equal(await host.locator('#lstart').isEnabled(),false);
+    await host.locator('[data-pay="confirm"]').click();
+    await host.waitForFunction(()=>!document.querySelector('#lstart').disabled);
+    await guest.waitForFunction(()=>document.querySelector('#lpayment').textContent.includes('вручную отметил'));
+    console.log('PASS testnet opt-in, local QR, deposit claim and host confirmation (simulated)');
+    await host.locator('#htimer').selectOption('0'); await host.locator('#lstart').click();
+    await host.locator('#game').waitFor(); await guest.locator('#game').waitFor();
+    await host.locator('#endg').click();await host.locator('#endg').click();
+    await host.locator('button[data-v="1"]').click();await guest.locator('button[data-v="0"]').click();
+    await host.locator('#final.show').waitFor();
+    await host.locator('#gpayment [data-pay="report"]').waitFor();
+    assert.equal(await host.locator('#gpayment .payuri').inputValue(),'zcash:'+B+'?amount=0.0095');
+    assert.equal(await guest.locator('#gpayment .payuri').count(),0);
+    assert.equal(await host.locator('#again').isEnabled(),false);
+    assert.ok(await host.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    await host.locator('#gpayment [data-pay="report"]').click();
+    await host.waitForFunction(()=>!document.querySelector('#again').disabled);
+    await host.locator('#again').click();
+    await host.locator('#lobby').waitFor();
+    console.log('PASS testnet prize settlement, private payout QR and manual report/reset (simulated)');
+
     // A cached page may get state frames before or after the version response.
     // Simulate a persistent stale HTML shell: it must reload once, never loop.
     const stale = await b.newContext();

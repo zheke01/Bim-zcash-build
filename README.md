@@ -55,3 +55,6 @@ existing rooms and clients, and confirm the platform deploys the same revision.
 No deployment is triggered by this repository.
 
 Run `bun audit` in `app/` before release. Keep local dev servers loopback-only.
+
+### Zcash testnet demonstration
+Optional online-only testnet pot, manual reconciliation, server-derived prize and refund requests. Free games remain the default. See [Zcash testnet flow and limitations](docs/ZCASH-TESTNET.md). No mainnet, wallet custody or automatic transfers.
