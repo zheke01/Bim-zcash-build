@@ -39,3 +39,5 @@ jobs:
         run: bun run test
       - name: Audit dependencies
         run: bun audit
+      - name: Multiplayer E2E against isolated local Worker
+        run: bash ../e2e/run-local.sh

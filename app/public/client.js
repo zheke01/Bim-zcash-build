@@ -845,3 +845,25 @@ setInterval(() => {
   }
   if (view && view.phase !== "done") celebrated = false;
 }, 600);
+
+// ── стенд: только для хостов вида *-staging.* ────────────────────────────
+// Ничего не меняет в игре: помечает вкладку, запрещает индексацию и
+// просит поисковики не кэшировать. На боевом хосте этот блок не срабатывает.
+
+if (/(^|[.-])staging\./.test(location.hostname) || location.hostname.includes("-staging.")) {
+  document.title = "STAGING · " + document.title;
+
+  const robots = document.createElement("meta");
+  robots.name = "robots";
+  robots.content = "noindex,nofollow,noarchive";
+  document.head.appendChild(robots);
+
+  const badge = document.createElement("div");
+  badge.id = "stagingBadge";
+  badge.textContent = "STAGING";
+  badge.style.cssText =
+    "position:fixed;left:10px;bottom:10px;z-index:50;background:#d7263d;color:#fff;" +
+    "font:700 12px/1 Rubik,system-ui,sans-serif;letter-spacing:.12em;padding:7px 10px;" +
+    "border-radius:8px;opacity:.92;pointer-events:none";
+  document.body.appendChild(badge);
+}
