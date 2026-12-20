@@ -112,6 +112,11 @@
       .nrow input { flex: 1; }
       .nrow button { background: transparent; color: var(--mut); border: 2px solid #d9cfc2; width: 44px; }
       .add { background: transparent; color: var(--ink); border: 2px dashed #b9ad9f; width: 100%; margin-top: 10px; }
+      .budrow { display: flex; gap: 10px; align-items: center; }
+      .budrow input[type="number"] { flex: 1; }
+      .budrow .auto { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; white-space: nowrap; }
+      .budrow input[type="checkbox"] { width: auto; min-height: 0; }
+      .hint2 { font-size: 13px; color: var(--mut); margin: 6px 0 0; }
       .hint { font-size: 14px; color: var(--mut); margin: 8px 0 0; text-align: center; }
       .joinrow { display: flex; gap: 8px; margin-top: 10px; }
       .joinrow input { flex: 1; text-transform: uppercase; letter-spacing: .2em; text-align: center; }
@@ -219,11 +224,11 @@
           <div id="names"></div>
           <button class="add" id="add" type="button">+ Добавить игрока</button>
           <label for="bud">Бюджет на каждого</label>
-          <select id="bud">
-            <option value="10">$10, хардкор</option>
-            <option value="20" selected>$20, как в видео</option>
-            <option value="30">$30, можно шикануть</option>
-          </select>
+          <div class="budrow">
+            <input id="bud" type="number" min="10" max="30" step="1" value="20" disabled />
+            <label class="auto"><input type="checkbox" id="budAuto" checked /> авто</label>
+          </div>
+          <p class="hint2" id="budHint">Авто: $20 при 3 раундах</p>
           <label for="rpp">Раундов на каждого игрока</label>
           <select id="rpp">
             <option value="2">2, быстро</option>
@@ -272,11 +277,11 @@
         <ul id="lplayers"></ul>
         <div id="lhostbox" hidden>
           <label for="hbud">Бюджет на каждого</label>
-          <select id="hbud">
-            <option value="10">$10, хардкор</option>
-            <option value="20">$20, как в видео</option>
-            <option value="30">$30, можно шикануть</option>
-          </select>
+          <div class="budrow">
+            <input id="hbud" type="number" min="10" max="30" step="1" value="20" disabled />
+            <label class="auto"><input type="checkbox" id="hbudAuto" checked /> авто</label>
+          </div>
+          <p class="hint2" id="hbudHint"></p>
           <label for="hrpp">Раундов на каждого игрока</label>
           <select id="hrpp">
             <option value="2">2, быстро</option>

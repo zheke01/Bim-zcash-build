@@ -40,6 +40,10 @@ let MY_NAME = read("elka:name") || "";
 /** Смещение серверных часов: считаем остаток от serverNow, а не от своих. */
 let serverOffset = 0;
 
+/** Бюджет по умолчанию зависит от числа раундов на игрока. */
+const BUDGET_BY_RPP = { 2: 14, 3: 20, 4: 26 };
+const autoBudget = (rpp) => BUDGET_BY_RPP[rpp] ?? 20;
+
 // ── ёлки и украшения (SVG) ───────────────────────────────────────────────
 
 const TREES = {
@@ -399,20 +403,31 @@ function landingError(text) {
   $("err").textContent = text || "";
 }
 
+/** Авто-бюджет пересчитывается при смене числа раундов; ручной не трогаем. */
+function syncBudgetPreview() {
+  const rpp = Number($("rpp").value);
+  const auto = $("budAuto").checked;
+  $("bud").disabled = auto;
+  if (auto) $("bud").value = String(autoBudget(rpp));
+  $("budHint").textContent = auto ? `Авто: $${autoBudget(rpp)} при ${rpp} раундах` : "Своя сумма: от $10 до $30";
+}
+
 function sendLocalStart() {
   if (!launch) return;
   flags.start = true;
-  act({ type: "start", mode: "local", names: launch.names, budget: launch.budget, rpp: launch.rpp, seed: launch.seed, timerSec: launch.timerSec ?? 15 });
+  act({ type: "start", mode: "local", names: launch.names, budget: launch.budget, budgetAuto: launch.budgetAuto !== false, rpp: launch.rpp, seed: launch.seed, timerSec: launch.timerSec ?? 15 });
 }
 
 function startLocal() {
   const names = draft.map((n) => n.trim()).filter(Boolean).slice(0, 6);
   if (names.length < 2) return landingError("Нужно минимум два игрока");
-  const budget = Number($("bud").value);
   const rpp = Number($("rpp").value);
+  const budgetAuto = $("budAuto").checked;
+  const budget = budgetAuto ? autoBudget(rpp) : Number($("bud").value);
+  if (!Number.isInteger(budget) || budget < 10 || budget > 30) return landingError("Бюджет: целое от 10 до 30");
   const seed = Math.floor(Math.random() * 2147483647);
   try {
-    sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed, timerSec: Number($("timer").value) }));
+    sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, budgetAuto, rpp, seed, timerSec: Number($("timer").value) }));
   } catch { /* ignore */ }
   landingError("");
   location.href = `/?room=${newRoomCode(true)}&local=1`;
@@ -506,6 +521,9 @@ function renderLobby() {
   const host = view.youAreHost;
   $("lhostbox").hidden = !host;
   $("hbud").value = String(view.budget);
+  $("hbud").disabled = view.budgetAuto !== false;
+  $("hbudAuto").checked = view.budgetAuto !== false;
+  $("hbudHint").textContent = view.budgetAuto !== false ? `Авто: $${view.budget} при ${view.rpp} раундах` : `Своя сумма: $${view.budget}`;
   $("hrpp").value = String(view.rpp);
   $("htimer").value = String(view.timerSec ?? 15);
   $("lstart").hidden = !host;
@@ -572,7 +590,7 @@ function renderGame() {
     $("ftitle").textContent =
       winners.length > 1 ? `Ничья: ${winners.map((i) => view.names[i]).join(" и ")}` : `Самая не очень ёлка у ${view.names[winners[0]]}!`;
     $("fsub").textContent =
-      "Потрачено: " + view.names.map((n, i) => `${n} $${view.spent[i]}`).join(", ") + (max === 0 ? " · никто не проголосовал" : "");
+      "Потрачено: " + view.names.map((n, i) => `${n} $${view.spent[i]}`).join(", ") + (max === 0 ? " · никто не проголосовал" : "") + (view.cashTiebreak ? " · равные голоса: решает остаток денег" : "");
   }
 }
 
@@ -619,27 +637,29 @@ function renderBid(lot) {
   } else if (lot.res === -1) {
     line = "Лот никто не купил";
   } else {
-    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!`;
+    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!` + (lot.tie ? " · равные ставки, решает порядок раунда" : "");
     if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
   }
   $("turn").innerHTML = line;
 
   const money = view.money[lot.turn];
+  const sp = lot.sp ?? 1;
   const buttons = !done
     ? [1, 2, 5]
-        .map(
-          (i) =>
-            `<button type="button" data-inc="${i}" ${lot.bid + i > money || !mine ? "disabled" : ""}>${
-              lot.bid ? "+$" + i : "Ставлю $" + i
-            }</button>`,
-        )
+        .map((i) => {
+          // Первая ставка — «цена входа минус один плюс шаг».
+          const next = lot.bid ? lot.bid + i : sp - 1 + i;
+          return `<button type="button" data-inc="${i}" ${next > money || !mine ? "disabled" : ""}>${
+            lot.bid ? "+$" + i : "Ставлю $" + next
+          }</button>`;
+        })
         .join("") + `<button type="button" class="pass" data-inc="0" ${mine ? "" : "disabled"}>Пас</button>`
     : nextButton(lot);
 
   $("lot").innerHTML = `${icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ')}
     ${timerBar(lot)}
     <div class="nm">${esc(lot.name)}</div>
-    <div class="bid">${lot.lead !== null ? `Ставка ${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `Ставок пока нет<b>от $1</b>`}</div>
+    <div class="bid">${lot.lead !== null ? `Ставка ${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `Ставок пока нет<b>от $${sp}</b>`}</div>
     <div class="acts">${buttons}</div>
     ${whoChips(lot)}`;
   tickTimer();
@@ -652,7 +672,7 @@ function renderSecret(lot) {
   const head = icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ');
 
   if (!done) {
-    const needSeal = local ? lot.nextSealer >= 0 : lot.yourSeal === null;
+    const needSeal = local ? view.youAreHost && lot.nextSealer >= 0 : view.self >= 0 && lot.yourSeal === null;
     const who = local && lot.nextSealer >= 0 ? view.names[lot.nextSealer] : null;
     const money = local ? (lot.nextSealer >= 0 ? view.money[lot.nextSealer] : 0) : view.money[view.self];
 
@@ -671,7 +691,7 @@ function renderSecret(lot) {
 
     const form = needSeal
       ? `<div class="sealrow"><input id="sealAmt" type="number" min="0" max="${money}" inputmode="numeric" placeholder="0–${money}" aria-label="Твоя ставка"><button type="button" id="sealGo">Поставить</button></div>
-        <div class="hint2">${local ? `у ${esc(who || "")}` : "у тебя"} $${money} · можно поставить 0</div>`
+        <div class="hint2">${local ? `у ${esc(who || "")}` : "у тебя"} $${money} · 0 (пас) или от $${lot.sp ?? 1}</div>`
       : `<div class="hint2">Ждём остальных…</div>`;
 
     $("lot").innerHTML = `${head}
@@ -693,7 +713,7 @@ function renderSecret(lot) {
   let line;
   if (lot.res === -1) line = lot.tie ? "Ничья в ставках — лот никому" : "Все поставили по $0 — лот не продан";
   else {
-    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!`;
+    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!` + (lot.tie ? " · равные ставки, решает порядок раунда" : "");
     if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
   }
   $("turn").innerHTML = line;
@@ -725,6 +745,7 @@ function renderBoards(phase) {
   const voting = phase === "voting";
   const local = view.mode === "local";
   const nextVoter = local ? view.votes.next : view.self;
+  const selfIndex = local ? (view.votes.next ? view.ids.indexOf(view.votes.next) : -1) : view.self;
   const canVote = voting && (local ? true : view.self >= 0) && !(local && view.votes.count >= view.names.length);
 
   $("boards").innerHTML = view.names
@@ -742,10 +763,12 @@ function renderBoards(phase) {
       let voteBtn = "";
       if (revealed && !(phase === "done" && view.counts && view.counts.reduce((a, b) => a + b, 0) === 0)) {
         const mine = view.votes.mine === i;
-        const dis = !canVote || (local && nextVoter !== null && view.votes.count >= view.names.length);
+        // За свою ёлку голосовать нельзя: кнопка выключена, сервер проверяет сам.
+        const own = i === selfIndex;
+        const dis = !canVote || own || (local && nextVoter !== null && view.votes.count >= view.names.length);
         const style = `display:${voting ? "inline-block" : "none"}`;
         voteBtn = `<button type="button" class="vote${mine ? " on" : ""}" data-v="${i}" style="${style}" ${dis ? "disabled" : ""}>${
-          mine ? "твой выбор" : "Самая не очень"
+          own ? "своя ёлка" : mine ? "твой выбор" : "Самая не очень"
         }</button>`;
       }
 
@@ -767,9 +790,11 @@ function submitSeal() {
   if (!input || !view || !view.lot) return;
   const local = view.mode === "local";
   const money = local ? view.money[view.lot.nextSealer] : view.money[view.self];
-  let amount = Math.floor(Number(input.value));
-  if (!Number.isFinite(amount) || amount < 0) amount = 0;
-  if (amount > money) amount = money;
+  const amount = Number(input.value);
+  const minimum = view.lot.sp ?? 1;
+  if (!Number.isInteger(amount) || amount < 0 || amount > money || (amount !== 0 && amount < minimum)) {
+    return flashError(`Ставка: 0 или целое от $${minimum} до $${money}`);
+  }
   const action = { type: "seal", amount };
   if (local) action.voter = view.lot.nextSealer;
   act(action);
@@ -800,7 +825,7 @@ document.addEventListener("click", (event) => {
   if (target.id === "oJoin") return joinRoom();
   if (target.id === "lleave") return (location.href = "/");
   if (target.id === "newroom") return (location.href = "/");
-  if (target.id === "lstart") return act({ type: "start", mode: "online", budget: view.budget, rpp: view.rpp, timerSec: Number($("htimer").value), seed: Math.floor(Math.random() * 2147483647) });
+  if (target.id === "lstart") return act({ type: "start", mode: "online", budget: Number($("hbud").value), budgetAuto: $("hbudAuto").checked, rpp: Number($("hrpp").value), timerSec: Number($("htimer").value), seed: Math.floor(Math.random() * 2147483647) });
   if (target.id === "nx") return act({ type: "next" });
   if (target.id === "sealGo") return submitSeal();
   if (target.id === "endg") {
@@ -837,8 +862,13 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   const input = event.target;
-  if (input.id === "hbud" || input.id === "hrpp" || input.id === "htimer") {
-    act({ type: "settings", budget: Number($("hbud").value), rpp: Number($("hrpp").value), timerSec: Number($("htimer").value) });
+  if (input.id === "hrpp") return act({ type: "settings", rpp: Number(input.value) });
+  if (input.id === "htimer") return act({ type: "settings", timerSec: Number(input.value) });
+  if (input.id === "hbudAuto") return act({ type: "settings", budgetAuto: input.checked });
+  if (input.id === "hbud") {
+    const budget = Number(input.value);
+    if (!Number.isInteger(budget) || budget < 10 || budget > 30) return flashError("Бюджет: целое от 10 до 30");
+    return act({ type: "settings", budget, budgetAuto: false });
   }
 });
 
@@ -876,8 +906,10 @@ if (snow) {
 $("oname").value = MY_NAME;
 $("ocode").value = "";
 renderNames();
-$("bud").value = "20";
 $("rpp").value = "3";
+$("rpp").addEventListener("change", syncBudgetPreview);
+$("budAuto").addEventListener("change", syncBudgetPreview);
+syncBudgetPreview();
 setMode(false);
 
 if (ROOM) {

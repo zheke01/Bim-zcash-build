@@ -20,6 +20,9 @@ Use the signed-in private staging site, fresh room codes, and two independent si
 - [ ] Create and join a lobby; the host alone controls settings/start and lobby changes synchronize. Online room codes are 8 characters (local rooms use an additional l prefix), and the lobby shows them without clipping on a 390 px viewport.
 - [ ] A mid-game reload reclaims the same seat and preserves game state.
 - [ ] Check turn gating, budget enforcement, bid increments, passing, lot settlement and auto-advance.
+- [ ] Check the opening price: $1 in the first half of the lots and $2 in the second, the first bid landing at price minus one plus the step, and never above the player's cash.
+- [ ] Check the budget control: auto follows the round count (14 / 20 / 26), a manual sum survives a change of rounds, and values outside $10–$30 are refused.
+- [ ] Check voting: the button under your own tree is disabled, and a hand-crafted self-vote is refused; equal votes fall to the player with less cash.
 - [ ] Check the turn timer: only the host can change it, the countdown bar follows server time, an idle turn passes automatically, a sealed round gets double time, and disabling the timer arms nothing.
 - [ ] Verify private picks and mystery-box information are visible only to the intended player.
 - [ ] Confirm sealed amounts remain hidden until all bids are submitted; check correct settlement and ties.
@@ -43,6 +46,8 @@ If the new-client smoke fails, stop the rollout and coordinate rollback to the r
 
 ## Room lifecycle
 
+- Protocol generation is now 3. PR 4 changed auction rules, so a room persisted by an earlier build (generation 2 or unmarked) is refused with "room from an older version" instead of being reinterpreted under the new rules. Its storage is untouched and no data is migrated; the 24 h idle TTL is what retires it.
+
 - A room with no connected socket is deleted 24 h after its last activity. A room that still holds a socket is never expired, however long it has been quiet.
 - A deploy or rollback does **not** clear Durable Object storage. Previously unmarked rooms without an alarm receive a 24 h retirement alarm on first rejected contact; untouched legacy rooms cannot be enumerated and may remain. Never roll back to a writer with an incompatible protocol without isolating its namespace.
 - Do not shorten the TTL below 24 h in production: a paused game must survive a night.
@@ -57,4 +62,4 @@ Cutover day is the day the 8/9-character client is live on production (`T0`). Th
 - [ ] After sunset a legacy code returns 400 at the route, and the join form reports the 8-character hint.
 - [ ] Do **not** remove the legacy-room refusal in `app/src/room.ts` at the same time. It also protects rooms that were created before this release and still sit in storage; only expiry retires those.
 
-Timer release: auction bid/pass/seal messages must carry the current view’s opaque `turnId` (also in untimed mode); stale or missing ids are refused. Open tabs on the previous client must reload. Existing protocol-2 games initialize their first timer on reconnect; subsequent reconnects preserve the same deadline and decision id.
+Timer release: auction bid/pass/seal messages must carry the current view’s opaque `turnId` (also in untimed mode); stale or missing ids are refused. Open tabs on the previous client must reload. Current protocol-3 games preserve the same deadline and decision id on reconnect. Earlier protocol generations are refused; their outdated turn alarms are ignored in favor of idle retirement.

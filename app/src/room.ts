@@ -44,8 +44,13 @@ import { armDeadline, expiryActions, isTurnDue, turnKey, type TimerState } from 
  *
  * An occupied room without this marker predates this lifecycle version. Its
  * state cannot be assumed compatible and is refused until retired.
+ *
+ * 3 — PR 4: progressive opening prices, sealed bids at or above the opening
+ * price with order-based tie-breaks, self-vote prohibition and the cash
+ * tie-break, plus automatic budgets. A game persisted with generation 2 would
+ * be silently reinterpreted under the new rules, so it is refused instead.
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
 interface Game {
@@ -198,10 +203,10 @@ export class Room extends DurableObject<Env> {
 
   /** One slot, two deadlines: schedule the earliest and avoid write churn. */
   private async scheduleAlarm(game: Game, idleAt: number): Promise<void> {
-    const candidate = nextAlarmAt({ turnEndsAt: game.turnEndsAt ?? null, idleAt });
+    const candidate = nextAlarmAt({ turnEndsAt: isLegacyRoom(game) ? null : game.turnEndsAt ?? null, idleAt });
     if (candidate === null) return;
     const current = await this.ctx.storage.getAlarm();
-    const exactTurn = candidate === game.turnEndsAt;
+    const exactTurn = !isLegacyRoom(game) && candidate === game.turnEndsAt;
     if (shouldReschedule(current, candidate, exactTurn ? 0 : undefined)) {
       await this.ctx.storage.setAlarm(candidate);
     }
