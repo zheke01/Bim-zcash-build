@@ -118,6 +118,29 @@ const base = 'http://127.0.0.1:8787';
     await legacyPage.waitForURL(base+"/");
     await legacy.close();
     console.log("PASS legacy rejection visible in lobby and offers fresh room");
+    // Every catalogue decoration on one tree, including multiple wide gifts
+    // and several toppers. A fake socket supplies a visual-only fixture; no game state is changed.
+    const artContext = await b.newContext({viewport:{width:390,height:844}});
+    const artPage = await artContext.newPage();
+    artPage.on('pageerror',e=>errors.push(e.message));
+    const all = {fluff:['fluffy'],snow:['snowy'],lights:['one','warm','multi','rainbow'],
+      orn:['cones','candy','bows','red','gold'],tinsel:['pop','gtin','beads','rain'],
+      top:['sock','bow','star','angel'],gifts:['cat','few','pile','mand','train','snowman'],lame:['sock','grinch','sour']};
+    await artPage.routeWebSocket("**/ws/arttest1", ws=>{
+      ws.onMessage(raw=>{
+        if (JSON.parse(raw).type === 'join') ws.send(JSON.stringify({type:'state',you:'a',status:'playing',
+          view:{phase:'voting',mode:'online',host:'a',youAreHost:true,self:0,budget:26,rpp:4,timerSec:0,
+            names:['A','B'],ids:['a','b'],money:[0,26],picks:[all,{}],items:[[],[]],
+            lot:null,votes:{count:0,mine:null,next:null},counts:null,fresh:null}}));
+      });
+    });
+    await artPage.goto(base+'/?room=arttest1');
+    await artPage.locator('#boards .board').first().waitFor();
+    const links = await artPage.locator('#boards .board').first().locator('svg.tree image').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href')));
+    for (const image of ['obows','gtrain','gsnowman','tangel','tbow','tsock','star','snow2','tree']) assert.ok(links.some(x=>x.includes('/art/'+image+'.webp')),image);
+    assert.ok(await artPage.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+    await artContext.close();
+    console.log('PASS fully decorated fixture renders all new layers and stacked toppers/gifts');
     assert.deepEqual(errors,[]); console.log('PASS no uncaught browser errors');
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

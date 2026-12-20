@@ -194,6 +194,8 @@ function snowSvg(tid) {
   return layerArt("snow2", tid);
 }
 
+const TOP_TIER = { sock: 0, bow: 1, star: 2, angel: 3 };
+
 function bestTop(ids) {
   return [...ids].sort((a, b) => (TOP_TIER[a] ?? 0) - (TOP_TIER[b] ?? 0)).pop();
 }
