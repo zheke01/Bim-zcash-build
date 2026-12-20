@@ -12,7 +12,7 @@ const base = 'http://127.0.0.1:8787';
     await host.goto(base); await host.locator('#mOnline').click(); await host.locator('#oname').fill('QA Host'); await host.locator('#oCreate').click();
     await host.locator('#lplayers').getByText('QA Host').waitFor();
     const code=(await host.locator('#lcode').innerText()).trim();
-    assert.match(code,/^[A-Z0-9]{4}$/); assert.equal(await host.locator('#stagingBadge').count(),0);
+    assert.match(code,/^[A-Z0-9]{8}$/); assert.equal(await host.locator('#stagingBadge').count(),0);
     console.log('PASS host creates lobby');
     await guest.goto(base);await guest.locator('#mOnline').click();await guest.locator('#oname').fill('QA Guest');await guest.locator('#ocode').fill(code);await guest.locator('#oJoin').click();
     await host.locator('#lplayers').getByText('QA Guest').waitFor(); await guest.locator('#lplayers').getByText('QA Host').waitFor();
@@ -39,6 +39,19 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(await guest.locator('#again').isVisible(),false);
     await host.locator('#again').click();await host.locator('#lobby').waitFor();
     console.log('PASS voting/results and host-only reset');
+    // A cached page may get state frames before or after the version response.
+    // Simulate a persistent stale HTML shell: it must reload once, never loop.
+    const stale = await b.newContext();
+    const cached = await stale.newPage();
+    let navigations=0;
+    await cached.route("**/version.json", route=>route.fulfill({json:{v:"deadbeefcafe"}}));
+    cached.on("framenavigated", frame=>{ if(frame===cached.mainFrame()) navigations++; });
+    await cached.goto(base);
+    await cached.waitForFunction(()=>sessionStorage.getItem("elka:reloaded:deadbeefcafe")==="1");
+    await cached.waitForTimeout(1500);
+    assert.equal(navigations,2,"stale shell reloads exactly once");
+    await stale.close();
+    console.log("PASS stale build reload is bounded");
     assert.deepEqual(errors,[]); console.log('PASS no uncaught browser errors');
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

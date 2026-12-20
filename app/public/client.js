@@ -6,6 +6,8 @@
  * отправляет намерения и рисует пришедший view.
  */
 
+import { isRoomCode, newRoomCode } from "./room-code.js";
+
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
@@ -13,7 +15,6 @@ const params = new URLSearchParams(location.search);
 const ROOM = (params.get("room") || "").trim().toLowerCase();
 const LOCAL = params.get("local") === "1";
 const HOST = params.get("host") === "1";
-const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
 
 function read(key) {
   try { return localStorage.getItem(key); } catch { return null; }
@@ -36,12 +37,6 @@ function joinToken() {
 const JOIN_TOKEN = ROOM ? joinToken() : null;
 let ME = null;
 let MY_NAME = read("elka:name") || "";
-
-function randomCode(prefix = "") {
-  let out = prefix;
-  for (let i = 0; i < 4; i++) out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
-  return out;
-}
 
 // ── ёлки и украшения (SVG) ───────────────────────────────────────────────
 
@@ -394,7 +389,7 @@ function startLocal() {
     sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed }));
   } catch { /* ignore */ }
   landingError("");
-  location.href = `/?room=${randomCode("l")}&local=1`;
+  location.href = `/?room=${newRoomCode(true)}&local=1`;
 }
 
 function createRoom() {
@@ -403,14 +398,14 @@ function createRoom() {
   MY_NAME = name;
   write("elka:name", name);
   landingError("");
-  location.href = `/?room=${randomCode()}&host=1`;
+  location.href = `/?room=${newRoomCode()}&host=1`;
 }
 
 function joinRoom() {
   const name = $("oname").value.trim().slice(0, 14);
   if (!name) return landingError("Напиши своё имя");
   const code = $("ocode").value.trim().toLowerCase();
-  if (!/^[a-z0-9]{4}$/.test(code)) return landingError("Код комнаты — 4 символа");
+  if (!isRoomCode(code)) return landingError("Код комнаты — 8 символов");
   MY_NAME = name;
   write("elka:name", name);
   landingError("");
@@ -866,4 +861,28 @@ if (/(^|[.-])staging\./.test(location.hostname) || location.hostname.includes("-
     "font:700 12px/1 Rubik,system-ui,sans-serif;letter-spacing:.12em;padding:7px 10px;" +
     "border-radius:8px;opacity:.92;pointer-events:none";
   document.body.appendChild(badge);
+}
+
+// ── версия сборки: один контролируемый reload на релиз ────────────────────
+// index.html несёт хеш бандла, version.json — актуальный хеш. Если они
+// расходятся, вкладка один раз перезагружается в новую сборку. Ключ в
+// sessionStorage привязан к версии, поэтому цикла быть не может.
+
+const BUILD = document.querySelector('meta[name="build"]')?.content || "";
+
+if (BUILD) {
+  (async () => {
+    try {
+      const res = await fetch("/version.json", { cache: "no-store" });
+      if (!res.ok) return;
+      const { v } = await res.json();
+      if (typeof v !== "string" || !/^[a-f0-9]{12}$/.test(v) || v === BUILD) return;
+      const reloadKey = "elka:reloaded:" + v;
+      if (sessionStorage.getItem(reloadKey)) return;
+      sessionStorage.setItem(reloadKey, "1");
+      location.reload();
+    } catch {
+      /* офлайн или нет version.json — остаёмся на текущей сборке */
+    }
+  })();
 }
