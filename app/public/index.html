@@ -118,6 +118,18 @@
       .err { color: var(--red); font-weight: 500; min-height: 1.2em; margin: 8px 0 0; font-size: 14px; }
 
       .code { font: 800 clamp(26px, 8vw, 48px)/1 Rubik, sans-serif; letter-spacing: .09em; color: var(--red); margin: 6px 0; text-align: center; overflow-wrap: anywhere; }
+      .payment { margin: 16px auto; padding: 14px; border: 1px solid #a98b51; border-radius: 14px; text-align: left; max-width: 640px; overflow-wrap: anywhere; }
+      .payment[hidden] { display:none; }
+      .payment h3 { margin: 0 0 8px; }
+      .payment .paywarn { font-size: .84rem; color: light-dark(#7a260d,#ffcc8c); border-left: 3px solid #d49631; padding-left: 8px; }
+      .payment input, .payment textarea { width:100%; box-sizing:border-box; }
+      .payment .payuri { font: 12px monospace; resize: vertical; }
+      .payment button { min-height: 40px; margin: 5px 0; white-space: normal; }
+      .payment a { display:inline-block; color:inherit; text-decoration:underline; }
+      .paystatus { list-style:none; padding:0; }
+      .paystatus li { padding:8px 0; border-bottom:1px solid #a98b5155; }
+      .payqr { display:block; width:min(100%,320px); height:auto; image-rendering:pixelated; margin: 8px auto; background:white; }
+      .payrequest { margin: 10px 0; }
       #lplayers { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
       #lplayers li { padding: 6px 14px; border-radius: 99px; background: light-dark(#efe6da, #244a3b); }
       .ghost { background: transparent; color: var(--mut); border: 2px solid #d9cfc2; padding: 0 18px; margin-top: 10px; width: 100%; }
@@ -292,6 +304,7 @@
             <option value="30">30 секунд</option>
           </select>
         </div>
+        <section class="payment" id="lpayment" hidden></section>
         <button class="big" id="lstart" hidden>Начать игру</button>
         <p class="wait" id="lwait"></p>
         <button class="ghost" id="lleave" type="button">Выйти из комнаты</button>
@@ -312,6 +325,7 @@
           <p id="fsub"></p>
           <button id="again" type="button">Играть ещё раз</button>
         </div>
+        <section class="payment" id="gpayment" hidden></section>
         <p class="wait" id="ostatus"></p>
         <div class="boards" id="boards"></div>
       </section>

@@ -8,6 +8,7 @@
 
 import { isRoomCode, newRoomCode } from "./room-code.js";
 import { installAudio } from "./audio.js";
+import { renderPayment, handlePayment } from "./payment-ui.js";
 
 const $ = (id) => document.getElementById(id);
 const audio = installAudio($("snd"));
@@ -537,7 +538,8 @@ function renderLobby() {
   $("hrpp").value = String(view.rpp);
   $("htimer").value = String(view.timerSec ?? 15);
   $("lstart").hidden = !host;
-  $("lstart").disabled = online ? list.length < 2 : list.length < 2;
+  $("lstart").disabled = list.length < 2 || view.payment?.canStart === false;
+  renderPayment($("lpayment"), LOCAL ? null : view.payment, host);
   $("lwait").textContent = host
     ? list.length < 2
       ? "Ждём хотя бы ещё одного игрока…"
@@ -570,6 +572,8 @@ function renderGame() {
 
   $("endg").hidden = phase !== "auction" || !view.youAreHost;
   $("again").hidden = !view.youAreHost;
+  $("again").disabled = !!view.payment?.settlement && !view.payment.settlement.reported;
+  renderPayment($("gpayment"), view.payment, view.youAreHost);
   $("endg").classList.remove("sure");
   $("endg").textContent = "Завершить игру";
 
@@ -814,6 +818,7 @@ function submitSeal() {
 document.addEventListener("click", (event) => {
   const target = event.target.closest("button");
   if (!target) return;
+  if (target.dataset.pay) return handlePayment(target, view?.payment, act);
 
   if (target.id === "add") {
     if (draft.length < 6) {

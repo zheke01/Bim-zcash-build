@@ -779,3 +779,61 @@ describe("retired timed rooms", () => {
     expect(after.alarm).toBe(game.lastActivity + 24 * 60 * 60 * 1000);
   });
 });
+
+describe("testnet payments over authenticated WebSockets", () => {
+  it("rejects forged payment actions, freezes eligibility, pays only confirmed guest, and guards reset", async () => {
+    const room = uniq("pay");
+    const a = await open(room), b = await open(room), c = await open(room);
+    const aId = (await join(a)).you, bToken = token(), bId = (await join(b,bToken)).you;
+    const cId = (await join(c)).you;
+    const A="tm9ofD7kHR7AF8MsJomEzLqGcrLCBkD9gDj", B="tm9ty64b2UE2PWqVH1NN7hBmZr27U771NKY";
+    const send = (x:typeof a, action:unknown) => { x.frames.length=0; x.send({type:"action",action}); };
+    for(const [x,name] of [[a,"Host"],[b,"Guest"],[c,"Unpaid"]] as const) {
+      send(x,{type:"register",name});
+      await x.next(f=>f.view?.entries?.some((e:any)=>e.name===name),name);
+    }
+    send(b,{type:"pay_config",network:"testnet",address:B,buyIn:"0.01"});
+    expect((await b.error()).error).toContain("host");
+    send(a,{type:"pay_config",network:"testnet",address:"t1HxutHFt2Sejz7fs92wFVAbsFM7NDjsBG6",buyIn:"0.01"});
+    expect((await a.error()).error).toContain("Testnet");
+    send(a,{type:"pay_config",network:"testnet",address:A,buyIn:"0.01"});
+    const ref=(await a.next(f=>f.view?.payment?.enabled,"testnet pot")).view.payment.ref;
+    send(b,{type:"pay_address",ref,address:B});
+    const request=(await b.next(f=>f.view?.payment?.request,"deposit request")).view.payment.request;
+    expect(request.uri).toBe("zcash:"+A+"?amount=0.01");
+    send(b,{type:"pay_claim",ref,confirm:true});
+    await b.next(f=>f.view?.payment?.ownStatus==="claimed","claim");
+    send(a,{type:"start",mode:"online",rpp:2,seed:2});
+    expect((await a.error()).error).toContain("pending");
+    send(b,{type:"pay_confirm",ref,player:bId,confirm:true});
+    expect((await b.error()).error).toContain("host");
+    send(a,{type:"pay_confirm",ref,player:bId,confirm:true});
+    await a.next(f=>f.view?.payment?.status.some((m:any)=>m.id===bId&&m.status==="confirmed"),"host confirmation");
+    b.ws.close();
+    const reconnect=await open(room);
+    expect((await join(reconnect,bToken)).view.payment.ownStatus).toBe("confirmed");
+    send(a,{type:"start",mode:"online",rpp:2,seed:2,timerSec:0});
+    await a.next(f=>f.view?.phase==="auction","auction");
+    send(c,{type:"pay_address",ref,address:"t26e7rVrTSoaVcyx3BsbtTR9SWMdFai6pgZ"});
+    expect((await c.error()).error).toBe("Payments are locked");
+    send(a,{type:"end"});
+    await a.next(f=>f.view?.phase==="voting","voting");
+    // Host and guest vote for unpaid, unpaid votes for host: guest is best.
+    for(const [x,target] of [[a,cId],[reconnect,cId],[c,aId]] as const) {
+      const index=(await readRoom(room)).game.state.ids.indexOf(target);
+      send(x,{type:"vote",target:index});
+      await x.next(f=>f.view?.votes.mine===index,"vote");
+    }
+    const done=await a.next(f=>f.view?.phase==="done","done");
+    expect(done.view.payment.settlement.uri).toBe("zcash:"+B+"?amount=0.019");
+    const guestDone=await reconnect.next(f=>f.view?.phase==="done","guest done");
+    expect(guestDone.view.payment.settlement.uri).toBeNull();
+    a.frames.length=0;a.send({type:"reset"});
+    expect((await a.error()).error).toContain("Report");
+    send(a,{type:"pay_report",ref,confirm:true});
+    await a.next(f=>f.view?.payment?.settlement?.reported,"reported");
+    a.frames.length=0;a.send({type:"reset"});
+    await a.next(f=>f.view?.phase==="lobby"&&f.view?.payment===null,"new free lobby");
+    a.ws.close();reconnect.ws.close();c.ws.close();
+  });
+});
