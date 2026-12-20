@@ -74,7 +74,11 @@
       main { position: relative; z-index: 1; max-width: 1100px; margin: auto; padding: 18px 16px 40px; }
       header { text-align: center; }
       h1 { font: 400 clamp(32px, 6vw, 52px)/1.05 Pacifico, cursive; margin: 6px 0 2px; color: var(--gold); }
-      #snd { display: block; margin: 10px auto 0; padding: 0 14px; background: #ffffff18; color: #fff8ef; border: 1px solid #ffffff44; font-size: 14px; }
+      .header-tools { display:flex; justify-content:center; gap:8px; flex-wrap:wrap; margin:10px auto 0; }
+      #langSwitch, #snd { display: block; margin: 0; padding: 0 14px; background: #ffffff18; color: #fff8ef; border: 1px solid #ffffff44; font-size: 14px; }
+      .tree-export { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; margin-top:8px; }
+      .tree-export button { font-size:13px; padding:0 10px; border:1px solid #ffffff55; background:#ffffff18; }
+      .export-status { min-height:1.4em; font-size:13px; text-align:center; color:#f6c445; }
       .brand-logo { display: block; width: clamp(122px, 30vw, 190px); height: auto; margin: 0 auto; object-fit: contain; }
       body { background: radial-gradient(ellipse at 50% 0%, #28634c 0%, transparent 65%), var(--bg); }
       .panel, .lot { border: 1px solid #d7b97966; }
@@ -218,7 +222,7 @@
       <header>
         <h1><img class="brand-logo" src="/art/logo.webp" alt="Build a Tree — Собери ёлку" width="520" height="520" /></h1>
         <p class="sub" id="sub">Аукцион на 2–6 игроков</p>
-        <button id="snd" type="button" aria-label="Музыка и звуки" aria-pressed="true">🔊 Звук</button>
+        <div class="header-tools"><button id="langSwitch" type="button" aria-label="Language / Язык">English</button><button id="snd" type="button" aria-label="Музыка и звуки" aria-pressed="true">🔊 Звук</button></div>
       </header>
 
       <section class="panel" id="landing">
@@ -233,7 +237,7 @@
           <label for="bud">Бюджет на каждого</label>
           <div class="budrow">
             <input id="bud" type="number" min="10" max="30" step="1" value="20" disabled />
-            <label class="auto"><input type="checkbox" id="budAuto" checked /> авто</label>
+            <label class="auto"><input type="checkbox" id="budAuto" checked /> <span>авто</span></label>
           </div>
           <p class="hint2" id="budHint">Авто: $20 при 3 раундах</p>
           <label for="rpp">Раундов на каждого игрока</label>
@@ -286,7 +290,7 @@
           <label for="hbud">Бюджет на каждого</label>
           <div class="budrow">
             <input id="hbud" type="number" min="10" max="30" step="1" value="20" disabled />
-            <label class="auto"><input type="checkbox" id="hbudAuto" checked /> авто</label>
+            <label class="auto"><input type="checkbox" id="hbudAuto" checked /> <span>авто</span></label>
           </div>
           <p class="hint2" id="hbudHint"></p>
           <label for="hrpp">Раундов на каждого игрока</label>
@@ -327,6 +331,7 @@
         </div>
         <section class="payment" id="gpayment" hidden></section>
         <p class="wait" id="ostatus"></p>
+        <p class="export-status" id="exportStatus" role="status"></p>
         <div class="boards" id="boards"></div>
       </section>
     </main>

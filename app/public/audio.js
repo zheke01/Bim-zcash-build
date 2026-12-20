@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 /**
  * Browser-only sound. Jingle Bells chorus (James Lord Pierpont, 1857, public
  * domain), synthesized locally. No recordings, network requests or autoplay.
@@ -41,8 +42,9 @@ export function installAudio(button) {
   let context = null, master = null, interval = null, position = 0, next = 0;
   let unlocked = false, tickTurn = null, tickMask = 0;
   const updateButton = () => {
-    button.textContent = enabled ? "🔊 Звук" : "🔇 Без звука";
+    button.textContent = enabled ? t("🔊 Звук","🔊 Sound") : t("🔇 Без звука","🔇 Muted");
     button.setAttribute("aria-pressed", String(enabled));
+    button.setAttribute("aria-label",t("Музыка и звуки","Music and sounds"));
   };
   const stop = () => {
     clearInterval(interval);
@@ -122,6 +124,7 @@ export function installAudio(button) {
     for (const [f, offset, duration] of FX[cue]) tone(f, now + offset, duration, .2);
   }
   return {
+    refresh: updateButton,
     transition(previous, current) { sound(cueFor(previous, current)); },
     tick(turnId, left) {
       const seconds = Math.ceil(left / 1000);

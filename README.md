@@ -31,7 +31,7 @@
 - **Category:** V. Games & Entertainment
 - **Play online:** [elka-auction.higgsfield.app](https://elka-auction.higgsfield.app/)
 - **Demo network:** Zcash testnet
-- **Game language:** Russian (Собери ёлку)
+- **Game languages:** Russian (Собери ёлку) and English — switch in the header or open [English](https://elka-auction.higgsfield.app/?lang=en).
 
 <p align="center">
   <img src="app/public/art/tree.webp" width="142" alt="Christmas tree artwork">
@@ -56,6 +56,8 @@ Everyone starts with a plain tree and equal fictional in-game cash. Players comp
 | 🎁 Mystery boxes | Buy an unknown item, an empty box or a harmless mishap; purchased decorations never disappear. |
 | ⭐ Collect decorations | Seven categories spanning 24 normal items. Distinct decorations can stack. |
 | 🗳️ Voting | Reveal all trees, vote for the worst (no self-votes), and resolve ties using remaining game cash. |
+| 🌐 Two languages | Switch between Russian and English without leaving the room; each player can choose independently. |
+| 📸 Share your tree | After the reveal, download a 1200 × 1500 PNG or use your device's share sheet; unsupported devices download instead. Online players export only their own tree. |
 | 🎵 Sound & art | Original layered WebP artwork and a gesture-gated WebAudio soundtrack with a mute control. |
 | 👫 Multiplayer | 2–6 people on separate devices with an eight-character room code, or pass-and-play on one device. |
 
