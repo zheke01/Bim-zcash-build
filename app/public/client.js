@@ -1,0 +1,847 @@
+/**
+ * «Собери ёлку» — клиент.
+ *
+ * Сеть (connect/send/join) — общая обвязка платформы; ниже — отрисовка экранов
+ * лендинга, лобби, аукциона и голосования. Сервер авторитетен: клиент только
+ * отправляет намерения и рисует пришедший view.
+ */
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
+
+const params = new URLSearchParams(location.search);
+const ROOM = (params.get("room") || "").trim().toLowerCase();
+const LOCAL = params.get("local") === "1";
+const HOST = params.get("host") === "1";
+const CODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz";
+
+function read(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function write(key, value) {
+  try { localStorage.setItem(key, value); } catch { /* приватный режим */ }
+}
+
+// The public player ID is returned by the server. The independent per-room
+// secret stays on this browser and is sent only over the room WebSocket.
+function joinToken() {
+  const key = "elka:credential:v2:" + ROOM;
+  let token = read(key);
+  if (!/^[a-f0-9]{64}$/.test(token || "")) {
+    token = Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+    write(key, token);
+  }
+  return token;
+}
+const JOIN_TOKEN = ROOM ? joinToken() : null;
+let ME = null;
+let MY_NAME = read("elka:name") || "";
+
+function randomCode(prefix = "") {
+  let out = prefix;
+  for (let i = 0; i < 4; i++) out += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+  return out;
+}
+
+// ── ёлки и украшения (SVG) ───────────────────────────────────────────────
+
+const TREES = {
+  bald: { c: "#7a9a55", w: 0.55, l: 3, s: "#5d7a3e" },
+  reg: { c: "#2e8b46", w: 0.85, l: 3, s: "#1f6b33" },
+  fluffy: { c: "#1e7a3c", w: 1, l: 4, s: "#145c2b" },
+  white: { c: "#eef5f7", w: 0.95, l: 4, s: "#bcd3db" },
+};
+const TOP = 40, BOT = 212, CX = 100, MAXW = 78;
+
+function hw(y, t) {
+  return ((y - TOP) / (BOT - TOP)) * MAXW * t.w;
+}
+
+function treeSvg(tid) {
+  const t = TREES[tid];
+  let g = "";
+  for (let i = 0; i < t.l; i++) {
+    const y0 = TOP + (i * (BOT - TOP)) / (t.l + 0.6);
+    const y1 = TOP + ((i + 1.6) * (BOT - TOP)) / (t.l + 0.6);
+    const h = hw(Math.min(y1, BOT), t) * 1.05;
+    const pts = [];
+    const n = tid === "fluffy" ? 9 : tid === "bald" ? 3 : 6;
+    for (let j = 0; j <= n; j++) {
+      const x = CX - h + (2 * h * j) / n;
+      pts.push(`${x},${y1 - (j % 2 ? 0 : 6)}`);
+    }
+    g += `<polygon points="${CX},${y0} ${pts.join(" ")}" fill="${t.c}" stroke="${t.s}" stroke-width="2" stroke-linejoin="round"/>`;
+  }
+  if (tid === "white") {
+    g += [60, 100, 140, 180]
+      .map((y, i) => `<ellipse cx="${CX + (i % 2 ? 10 : -12)}" cy="${y}" rx="${hw(y, t) * 0.4}" ry="3" fill="#fff"/>`)
+      .join("");
+  }
+  return `<rect x="92" y="${BOT - 4}" width="16" height="22" rx="2" fill="#7b4a2a"/>` + g;
+}
+
+function spots(tid, rows, per, shrink) {
+  const t = TREES[tid || "reg"];
+  const out = [];
+  rows.forEach((y, ri) => {
+    const h = hw(y, t) * shrink;
+    const n = Math.max(1, Math.round((per * (y - TOP)) / (BOT - TOP)));
+    for (let j = 0; j < n; j++) {
+      out.push([CX - h + (n === 1 ? h : (2 * h * j) / (n - 1)) + (ri % 2 ? 4 : -4), y]);
+    }
+  });
+  return out;
+}
+
+function lightsSvg(id, tid) {
+  const pal = {
+    one: ["#ffd54a"],
+    warm: ["#ffd27a", "#ffbf47"],
+    multi: ["#ff4757", "#2ed573", "#1e90ff", "#ffa502"],
+    rainbow: ["#ff3b3b", "#ff9f1a", "#ffe600", "#2ee66b", "#2ea8ff", "#b84dff"],
+  }[id];
+  if (id === "one") {
+    const t = TREES[tid || "reg"];
+    return `<circle cx="${CX + hw(150, t) * 0.4}" cy="150" r="4" fill="#ffd54a" class="blink" style="filter:drop-shadow(0 0 4px #ffd54a)"/>`;
+  }
+  return spots(tid, [78, 106, 134, 162, 190], 8, 0.8)
+    .map((p, i) => {
+      const color = pal[i % pal.length];
+      const anim = id !== "warm" ? `class="blink" style="animation-delay:${(i % 5) * 0.28}s;filter:drop-shadow(0 0 3px ${color})"` : `style="filter:drop-shadow(0 0 3px ${color})"`;
+      return `<circle cx="${p[0]}" cy="${p[1] + 5}" r="3" fill="${color}" ${anim}/>`;
+    })
+    .join("");
+}
+
+function ornSvg(id, tid) {
+  const p = spots(tid, [92, 122, 152, 182], 5, 0.7);
+  return p
+    .map(([x, y], i) => {
+      if (id === "cones") return `<ellipse cx="${x}" cy="${y}" rx="4" ry="6" fill="#8a5a33" stroke="#5e3a1e"/>`;
+      if (id === "candy") {
+        return `<path d="M${x - 2},${y + 8} v-10 a4,4 0 0 1 8,0" fill="none" stroke="#fff" stroke-width="3"/><path d="M${x - 2},${y + 8} v-10 a4,4 0 0 1 8,0" fill="none" stroke="#e8283c" stroke-width="3" stroke-dasharray="2 2"/>`;
+      }
+      const c = id === "red" ? "#d7263d" : i % 2 ? "#f6c445" : "#cfd6dc";
+      return `<circle cx="${x}" cy="${y}" r="6" fill="${c}"/><circle cx="${x - 2}" cy="${y - 2}" r="1.8" fill="#fff" opacity=".7"/>`;
+    })
+    .join("");
+}
+
+function tinselSvg(id, tid) {
+  const t = TREES[tid || "reg"];
+  let s = "";
+  [70, 100, 130, 160, 190].forEach((y, i) => {
+    const h = hw(y + 10, t) * 0.9;
+    const a = i % 2 ? 1 : -1;
+    const d = `M${CX - h},${y - a * 6} Q${CX},${y + 16} ${CX + h},${y + a * 6}`;
+    if (id === "pop") s += `<path d="${d}" fill="none" stroke="#fff6dc" stroke-width="4" stroke-dasharray="1 5" stroke-linecap="round"/>`;
+    if (id === "gtin") s += `<path d="${d}" fill="none" stroke="#f6c445" stroke-width="4" stroke-dasharray="3 1.5"/>`;
+    if (id === "beads") s += `<path d="${d}" fill="none" stroke="#b5122a" stroke-width="4.5" stroke-dasharray="0.1 6" stroke-linecap="round"/>`;
+  });
+  if (id === "rain") {
+    s += spots(tid, [70, 100, 130, 160, 190], 10, 0.85)
+      .map((p) => `<line x1="${p[0]}" y1="${p[1] - 6}" x2="${p[0] + 1}" y2="${p[1] + 12}" stroke="#dfe8ee" stroke-width="1.2" opacity=".9"/>`)
+      .join("");
+  }
+  return s;
+}
+
+function topSvg(id) {
+  if (id === "star") return `<polygon points="100,16 106,32 123,32 109,42 114,58 100,48 86,58 91,42 77,32 94,32" fill="#f6c445" stroke="#c9961a" stroke-width="1.5" style="filter:drop-shadow(0 0 6px #f6c44599)"/>`;
+  if (id === "angel") return `<circle cx="100" cy="20" r="5" fill="#ffe0c2"/><ellipse cx="100" cy="12" rx="6" ry="2" fill="none" stroke="#f6c445" stroke-width="1.5"/><path d="M94,26 L106,26 L112,46 L88,46Z" fill="#fff"/><path d="M94,30 Q80,22 82,40 Q90,36 94,34Z M106,30 Q120,22 118,40 Q110,36 106,34Z" fill="#e8f1ff" stroke="#c7d6ee"/>`;
+  if (id === "bow") return `<path d="M100,36 Q84,22 86,40 Z M100,36 Q116,22 114,40 Z" fill="#d7263d" stroke="#9e1427"/><circle cx="100" cy="36" r="3.5" fill="#9e1427"/><path d="M98,38 l-6,14 M102,38 l6,14" stroke="#d7263d" stroke-width="3"/>`;
+  if (id === "sock") return `<path d="M94,18 h12 v18 q0,8 -8,10 h-10 q-6,0 -6,-6 q0,-5 6,-5 h6Z" fill="#d7263d"/><rect x="92" y="16" width="16" height="6" rx="2" fill="#fff"/>`;
+  return "";
+}
+
+function giftBox(x, w, h, c, r) {
+  return `<rect x="${x}" y="${232 - h}" width="${w}" height="${h}" fill="${c}" rx="2"/><rect x="${x + w / 2 - 2}" y="${232 - h}" width="4" height="${h}" fill="${r}"/><rect x="${x}" y="${232 - h / 2 - 2}" width="${w}" height="4" fill="${r}"/>`;
+}
+
+function giftsSvg(id) {
+  if (id === "cat") return `<g transform="translate(130,212)"><ellipse cx="10" cy="14" rx="14" ry="8" fill="#e08a3c"/><circle cx="-2" cy="6" r="7" fill="#e08a3c"/><path d="M-8,2 l2,-8 l4,5Z M2,2 l0,-8 l-5,5Z" fill="#e08a3c"/><circle cx="-4" cy="5" r="1" fill="#222"/><circle cx="0" cy="5" r="1" fill="#222"/><path d="M24,14 q10,-2 6,-12" stroke="#e08a3c" stroke-width="4" fill="none"/></g>`;
+  if (id === "mand") {
+    return `<ellipse cx="138" cy="228" rx="18" ry="5" fill="#3d6fb0"/>` +
+      [[128, 222], [138, 220], [148, 222], [133, 215], [143, 215]]
+        .map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="6" fill="#ff8c1a"/>`)
+        .join("");
+  }
+  if (id === "few") return giftBox(54, 22, 18, "#d7263d", "#f6c445") + giftBox(124, 26, 22, "#2e6fd8", "#fff") + giftBox(152, 18, 14, "#f6c445", "#d7263d");
+  if (id === "pile") {
+    return giftBox(30, 24, 20, "#2e6fd8", "#fff") + giftBox(52, 20, 26, "#d7263d", "#f6c445") +
+      giftBox(118, 28, 24, "#9b4dd6", "#fff") + giftBox(144, 22, 16, "#f6c445", "#d7263d") +
+      giftBox(164, 18, 22, "#1faa6b", "#fff") + giftBox(70, 16, 12, "#ff7ab0", "#fff");
+  }
+  return "";
+}
+
+function snowSvg(tid) {
+  const t = TREES[tid];
+  const L = t.l;
+  let g = "";
+  for (let i = 0; i < L; i++) {
+    const y1 = TOP + ((i + 1.6) * (BOT - TOP)) / (L + 0.6);
+    const y0 = TOP + (i * (BOT - TOP)) / (L + 0.6);
+    const h = hw(Math.min(y1, BOT), t) * 1.05;
+    g += `<path d="M${CX},${y0} L${CX - h * 0.35},${y0 + (y1 - y0) * 0.35} q${h * 0.12},6 ${h * 0.22},0 q${h * 0.13},7 ${h * 0.26},0 q${h * 0.12},6 ${h * 0.22},0 Z" fill="#fff"/>`;
+    g += `<path d="M${CX - h},${y1 - 6} q${h / 2},8 ${h},2 q${h / 2},6 ${h},-2" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>`;
+  }
+  return g;
+}
+
+const TOP_TIER = { sock: 0, bow: 1, star: 2, angel: 3 };
+
+function bestTop(ids) {
+  return [...ids].sort((a, b) => (TOP_TIER[a] ?? 0) - (TOP_TIER[b] ?? 0)).pop();
+}
+
+function sockSvg() {
+  return `<g transform="translate(154,112) rotate(14)"><path d="M-4,0 h9 v13 q0,6 -6,8 h-8 q-5,0 -5,-5 q0,-4 5,-4 h4Z" fill="#d7263d" stroke="#9e1427" stroke-width="1.5"/><circle cx="2" cy="14" r="2.4" fill="#0f3d2e"/></g>`;
+}
+
+function grinchSvg() {
+  return `<g transform="translate(62,204)"><ellipse cx="0" cy="8" rx="12" ry="3" fill="#00000030"/><circle cx="0" cy="-4" r="8" fill="#7ec850"/><path d="M-9,-9 l18,0 l-4,-7 l-10,0Z" fill="#2e8b46"/><circle cx="-8" cy="-2" r="1.4" fill="#123"/><circle cx="8" cy="-2" r="1.4" fill="#123"/><path d="M-5,2 q5,4 10,0" stroke="#123" stroke-width="1.6" fill="none"/></g>`;
+}
+
+function sourSvg() {
+  return (
+    `<ellipse cx="140" cy="228" rx="16" ry="5" fill="#5b6470"/>` +
+    [[132, 222], [140, 220], [148, 222]].map((p) => `<circle cx="${p[0]}" cy="${p[1]}" r="5.5" fill="#8c7a4a"/>`).join("") +
+    `<path d="M132,214 q4,-6 8,0 M144,212 q4,-5 8,0" stroke="#4a4a4a" stroke-width="1.2" fill="none"/>`
+  );
+}
+
+/**
+ * Ёлка собирается из всего, что игрок выиграл: вещи одного типа складываются,
+ * а не заменяют друг друга. Одна верхушка на макушке, остальные лежат внизу.
+ */
+function fullTree(pk, fresh) {
+  pk = pk || {};
+  const arr = (k) => (Array.isArray(pk[k]) ? pk[k].filter(Boolean) : []);
+  const has = (k) => arr(k).length > 0;
+  const tid = has("fluff") ? "fluffy" : "reg";
+  let s = `<svg class="tree" viewBox="0 0 200 240" role="img" aria-label="ёлка"><ellipse cx="100" cy="232" rx="90" ry="6" fill="#ffffff22"/>`;
+  const wrap = (k, c) => `<g${fresh === k ? ' class="drop"' : ""}>${c}</g>`;
+
+  s += wrap("fluff", treeSvg(tid));
+  if (has("snow")) s += wrap("snow", snowSvg(tid));
+  arr("tinsel").forEach((id, i) => {
+    s += `<g transform="translate(0,${i * 7})">${tinselSvg(id, tid)}</g>`;
+  });
+  arr("orn").forEach((id, i) => {
+    s += `<g transform="translate(${i % 2 ? 3 : -3},${i * 2})">${ornSvg(id, tid)}</g>`;
+  });
+  arr("lights").forEach((id, i) => {
+    s += `<g transform="translate(0,${i * 4})">${lightsSvg(id, tid)}</g>`;
+  });
+  const tops = arr("top");
+  if (tops.length) s += wrap("top", topSvg(bestTop(tops)));
+  arr("gifts").forEach((id, i) => {
+    s += `<g transform="translate(${i * 9},0)">${giftsSvg(id)}</g>`;
+  });
+  tops.forEach((id, i) => {
+    if (i > 0) s += `<g transform="translate(${24 + i * 22},206) scale(0.2)">${topSvg(id)}</g>`;
+  });
+  for (const id of arr("lame")) {
+    if (id === "sock") s += sockSvg();
+    if (id === "grinch") s += grinchSvg();
+    if (id === "sour") s += sourSvg();
+  }
+  return s + "</svg>";
+}
+
+function icon(k, id) {
+  if (k === "fluff") return `<svg viewBox="0 0 200 240">${treeSvg("fluffy")}</svg>`;
+  if (k === "snow") return `<svg viewBox="0 0 200 240">${treeSvg("reg") + snowSvg("reg")}</svg>`;
+  if (k === "mystery") {
+    return `<svg viewBox="0 0 200 240"><rect x="40" y="90" width="120" height="110" rx="8" fill="#7b3fd6"/><rect x="32" y="72" width="136" height="30" rx="6" fill="#9b5ff0"/><rect x="92" y="72" width="16" height="128" fill="#f6c445"/><path d="M100,72 q-30,-34 -40,-6 q10,10 40,6 q30,4 40,-6 q-10,-28 -40,6" fill="#f6c445"/><text x="100" y="172" text-anchor="middle" font-size="64" font-weight="800" fill="#fff" font-family="Rubik,sans-serif">?</text></svg>`;
+  }
+  if (k === "top") return `<svg viewBox="70 6 60 56">${topSvg(id)}</svg>`;
+  if (k === "gifts") return `<svg viewBox="20 196 170 40">${giftsSvg(id)}</svg>`;
+  const f = { lights: lightsSvg, orn: ornSvg, tinsel: tinselSvg }[k];
+  return `<svg viewBox="0 0 200 240"><g opacity=".35">${treeSvg("reg")}</g>${f ? f(id, "reg") : ""}</svg>`;
+}
+
+// ── сеть ─────────────────────────────────────────────────────────────────
+
+const PING = "__ping";
+const PONG = "__pong";
+
+let socket = null;
+let retry = 0;
+let view = null;
+let lastMsg = null;
+const flags = { start: false, register: false, settings: false, nextLot: -1, ended: false };
+
+function send(msg) {
+  if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
+}
+function act(action) {
+  send({ type: "action", action });
+}
+function setConn(open) {
+  const el = $("conn");
+  if (!el) return;
+  el.hidden = !open;
+  el.className = "conn" + (open ? " fast" : "");
+  el.textContent = open ? "⚡ связь мгновенная" : "переподключаемся…";
+}
+
+function connect() {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  socket = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(ROOM)}`);
+
+  socket.addEventListener("open", () => {
+    retry = 0;
+    setConn(true);
+    send({ type: "join", token: JOIN_TOKEN });
+  });
+
+  socket.addEventListener("message", (event) => {
+    if (event.data === PONG) return;
+    let msg;
+    try {
+      msg = JSON.parse(event.data);
+    } catch {
+      return;
+    }
+    if (msg.type === "state") {
+      ME = msg.you;
+      onState(msg);
+    }
+    else if (msg.type === "error") flashError(msg.error);
+  });
+
+  socket.addEventListener("close", () => {
+    setConn(false);
+    retry = Math.min(retry + 1, 6);
+    const wait = 500 * 2 ** (retry - 1);
+    setTimeout(connect, wait);
+  });
+}
+
+let errorTimer = null;
+function flashError(text) {
+  const el = $("ostatus");
+  if (!el || !text) return;
+  el.textContent = text;
+  el.classList.add("bad");
+  clearTimeout(errorTimer);
+  errorTimer = setTimeout(() => {
+    el.textContent = "";
+    el.classList.remove("bad");
+  }, 2600);
+  // Старт локальной игры мог не пройти из-за гонки с первым сообщением о
+  // состоянии: пока комната ещё в лобби, пробуем ещё раз.
+  if (LOCAL && launch && view && view.phase === "lobby" && view.mode === null) {
+    flags.start = false;
+    setTimeout(() => {
+      if (view && view.phase === "lobby" && view.mode === null) sendLocalStart();
+    }, 1200);
+  }
+}
+
+// ── запуск: лендинг / комната ────────────────────────────────────────────
+
+const launch = (() => {
+  try {
+    const raw = sessionStorage.getItem("elka:launch");
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+})();
+
+let draft = ["Игрок 1", "Игрок 2"];
+
+function renderNames() {
+  $("names").innerHTML = draft
+    .map(
+      (n, i) =>
+        `<div class="nrow"><input id="nm${i}" data-i="${i}" value="${esc(n)}" maxlength="14" aria-label="Игрок ${i + 1}">${
+          draft.length > 2 ? `<button data-del="${i}" type="button" aria-label="Убрать игрока">✕</button>` : ""
+        }</div>`,
+    )
+    .join("");
+  $("add").hidden = draft.length >= 6;
+}
+
+function setMode(online) {
+  $("mLocal").classList.toggle("on", !online);
+  $("mOnline").classList.toggle("on", online);
+  $("localBox").hidden = online;
+  $("onlineBox").hidden = !online;
+  if (online) $("oname").value = $("oname").value || MY_NAME;
+}
+
+function landingError(text) {
+  $("err").textContent = text || "";
+}
+
+function sendLocalStart() {
+  if (!launch) return;
+  flags.start = true;
+  act({ type: "start", mode: "local", names: launch.names, budget: launch.budget, rpp: launch.rpp, seed: launch.seed });
+}
+
+function startLocal() {
+  const names = draft.map((n) => n.trim()).filter(Boolean).slice(0, 6);
+  if (names.length < 2) return landingError("Нужно минимум два игрока");
+  const budget = Number($("bud").value);
+  const rpp = Number($("rpp").value);
+  const seed = Math.floor(Math.random() * 2147483647);
+  try {
+    sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed }));
+  } catch { /* ignore */ }
+  landingError("");
+  location.href = `/?room=${randomCode("l")}&local=1`;
+}
+
+function createRoom() {
+  const name = $("oname").value.trim().slice(0, 14);
+  if (!name) return landingError("Напиши своё имя");
+  MY_NAME = name;
+  write("elka:name", name);
+  landingError("");
+  location.href = `/?room=${randomCode()}&host=1`;
+}
+
+function joinRoom() {
+  const name = $("oname").value.trim().slice(0, 14);
+  if (!name) return landingError("Напиши своё имя");
+  const code = $("ocode").value.trim().toLowerCase();
+  if (!/^[a-z0-9]{4}$/.test(code)) return landingError("Код комнаты — 4 символа");
+  MY_NAME = name;
+  write("elka:name", name);
+  landingError("");
+  location.href = `/?room=${code}`;
+}
+
+// ── состояние с сервера ─────────────────────────────────────────────────
+
+function onState(msg) {
+  lastMsg = msg;
+  view = msg.view;
+
+  if (!view) {
+    setScreen(LOCAL || ROOM !== "" ? "lobby" : "landing");
+    return;
+  }
+
+  // Локальный режим: ведущий один раз запускает аукцион.
+  if (view.phase === "lobby" && view.mode === null) {
+    if (LOCAL && launch && !flags.start && view.host === ME) {
+      sendLocalStart();
+    } else if (!LOCAL && !view.entries.some((e) => e.id === ME) && !flags.register) {
+      flags.register = true;
+      act({ type: "register", name: MY_NAME || "Игрок" });
+    }
+  }
+  if (view.phase !== "lobby") {
+    flags.start = false;
+    flags.register = false;
+  }
+
+  render();
+}
+
+function setScreen(name) {
+  $("landing").hidden = name !== "landing";
+  $("lobby").hidden = name !== "lobby";
+  $("game").hidden = name !== "game";
+  $("sub").textContent =
+    name === "landing"
+      ? "Аукцион на 2–6 игроков · ставь или пасуй, пока не кончатся деньги"
+      : name === "lobby"
+        ? "Онлайн-комната"
+        : `Аукцион · бюджет $${view ? view.budget : 20} у каждого`;
+}
+
+function render() {
+  if (!view || (view.mode === "local" && !view.youAreHost)) {
+    setScreen("landing");
+    return;
+  }
+  if (view.phase === "lobby") {
+    setScreen("lobby");
+    renderLobby();
+    return;
+  }
+  setScreen("game");
+  renderGame();
+}
+
+function renderLobby() {
+  const online = view.mode !== "local";
+  $("lcode").textContent = ROOM.toUpperCase();
+  $("lset").textContent = `Бюджет $${view.budget} · ${view.rpp} раунда на игрока`;
+
+  const list = online ? view.entries : view.names.map((n, i) => ({ id: "L" + i, name: n }));
+  $("lplayers").innerHTML =
+    list.map((p) => `<li>${esc(p.name)}${p.id === ME ? " (ты)" : ""}${p.id === view.host ? " · ведущий" : ""}</li>`).join("") ||
+    "<li>…</li>";
+
+  const host = view.youAreHost;
+  $("lhostbox").hidden = !host;
+  $("hbud").value = String(view.budget);
+  $("hrpp").value = String(view.rpp);
+  $("lstart").hidden = !host;
+  $("lstart").disabled = online ? list.length < 2 : list.length < 2;
+  $("lwait").textContent = host
+    ? list.length < 2
+      ? "Ждём хотя бы ещё одного игрока…"
+      : `Игроков: ${list.length}. Можно начинать!`
+    : "Ждём, пока ведущий начнёт игру…";
+}
+
+function currentViewerIndex() {
+  if (view.mode === "local") {
+    const lot = view.lot;
+    if (!lot) return view.votes.next ? view.ids.indexOf(view.votes.next) : -1;
+    return lot.res !== null ? (lot.res >= 0 ? lot.res : lot.turn) : lot.turn;
+  }
+  return view.self;
+}
+
+function renderGame() {
+  const phase = view.phase;
+  const lot = view.lot;
+  const local = view.mode === "local";
+  $("conn").hidden = false;
+  setConn(socket && socket.readyState === WebSocket.OPEN);
+
+  $("rnd").textContent =
+    phase === "auction" && lot
+      ? `Раунд ${lot.index} из ${lot.total} · ${lot.cat}${lot.secret ? " · вслепую" : ""}`
+      : phase === "voting"
+        ? "Ёлки раскрыты · голосование"
+        : "Итоги";
+
+  $("endg").hidden = phase !== "auction" || !view.youAreHost;
+  $("again").hidden = !view.youAreHost;
+  $("endg").classList.remove("sure");
+  $("endg").textContent = "Завершить игру";
+
+  $("final").classList.toggle("show", phase === "done");
+  $("lot").style.display = phase === "auction" ? "" : "none";
+
+  if (phase === "voting") {
+    if (local) {
+      const voter = view.votes.next !== null ? view.names[view.ids.indexOf(view.votes.next)] : "";
+      $("turn").innerHTML = `Голосует <b>${esc(voter)}</b> · ${Math.min(view.votes.count + 1, view.names.length)} из ${view.names.length}`;
+    } else {
+      $("turn").innerHTML = view.votes.mine === null ? "У кого самая не очень ёлка? Жми кнопку под ёлкой" : "Голос принят · можно передумать, пока голосуют все";
+    }
+  }
+
+  if (phase === "auction" && lot) {
+    if (lot.secret) renderSecret(lot);
+    else renderBid(lot);
+    scheduleNext(lot);
+  }
+
+  renderBoards(phase);
+
+  if (phase === "done") {
+    const winners = view.winners || [];
+    const counts = view.counts || [];
+    const max = counts.reduce((m, c) => (c > m ? c : m), 0);
+    $("ftitle").textContent =
+      winners.length > 1 ? `Ничья: ${winners.map((i) => view.names[i]).join(" и ")}` : `Самая не очень ёлка у ${view.names[winners[0]]}!`;
+    $("fsub").textContent =
+      "Потрачено: " + view.names.map((n, i) => `${n} $${view.spent[i]}`).join(", ") + (max === 0 ? " · никто не проголосовал" : "");
+  }
+}
+
+function whoChips(lot) {
+  return `<div class="who">${view.names
+    .map((n, p) => `<span class="${p === lot.lead ? "lead" : (lot.out || []).includes(p) ? "out" : ""}">${esc(n)} · $${view.money[p]}</span>`)
+    .join("")}</div>`;
+}
+
+function nextButton(lot) {
+  return `<button type="button" class="next" id="nx">${lot.index < lot.total ? "Следующий раунд" : "К голосованию"} →</button><div class="bid" style="width:100%">сам переключится через пару секунд</div>`;
+}
+
+function renderBid(lot) {
+  const done = lot.res !== null;
+  const mine = view.mode === "local" || view.self === lot.turn;
+  let line;
+  if (!done) {
+    if (view.mode === "local") line = `Ход: <b>${esc(view.names[lot.turn])}</b> · у него $${view.money[lot.turn]}`;
+    else line = mine ? `Твой ход! У тебя $${view.money[lot.turn]}` : `Ход: <b>${esc(view.names[lot.turn])}</b> · ждём ставку`;
+  } else if (lot.res === -1) {
+    line = "Лот никто не купил";
+  } else {
+    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!`;
+    if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
+  }
+  $("turn").innerHTML = line;
+
+  const money = view.money[lot.turn];
+  const buttons = !done
+    ? [1, 2, 5]
+        .map(
+          (i) =>
+            `<button type="button" data-inc="${i}" ${lot.bid + i > money || !mine ? "disabled" : ""}>${
+              lot.bid ? "+$" + i : "Ставлю $" + i
+            }</button>`,
+        )
+        .join("") + `<button type="button" class="pass" data-inc="0" ${mine ? "" : "disabled"}>Пас</button>`
+    : nextButton(lot);
+
+  $("lot").innerHTML = `${icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ')}
+    <div class="nm">${esc(lot.name)}</div>
+    <div class="bid">${lot.lead !== null ? `Ставка ${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `Ставок пока нет<b>от $1</b>`}</div>
+    <div class="acts">${buttons}</div>
+    ${whoChips(lot)}`;
+}
+
+/** Тайный раунд: суммы вслепую, видно только сколько человек уже поставили. */
+function renderSecret(lot) {
+  const local = view.mode === "local";
+  const done = lot.res !== null;
+  const head = icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ');
+
+  if (!done) {
+    const needSeal = local ? lot.nextSealer >= 0 : lot.yourSeal === null;
+    const who = local && lot.nextSealer >= 0 ? view.names[lot.nextSealer] : null;
+    const money = local ? (lot.nextSealer >= 0 ? view.money[lot.nextSealer] : 0) : view.money[view.self];
+
+    $("turn").innerHTML = local
+      ? who
+        ? `Тайный раунд · ставит <b>${esc(who)}</b> · никто не видит сумму`
+        : "Тайный раунд"
+      : lot.yourSeal === null
+        ? "Тайный раунд · назови сумму вслепую"
+        : "Ставка принята · ждём остальных";
+
+    const ticks = Array.from(
+      { length: lot.sealedTotal },
+      (_, i) => `<span class="tick${i < lot.sealedCount ? " on" : ""}">${i < lot.sealedCount ? "✓" : "·"}</span>`,
+    ).join("");
+
+    const form = needSeal
+      ? `<div class="sealrow"><input id="sealAmt" type="number" min="0" max="${money}" inputmode="numeric" placeholder="0–${money}" aria-label="Твоя ставка"><button type="button" id="sealGo">Поставить</button></div>
+        <div class="hint2">${local ? `у ${esc(who || "")}` : "у тебя"} $${money} · можно поставить 0</div>`
+      : `<div class="hint2">Ждём остальных…</div>`;
+
+    $("lot").innerHTML = `${head}
+      <div class="nm">${esc(lot.name)}</div>
+      <div class="bid">тайные ставки: поставили ${lot.sealedCount} из ${lot.sealedTotal}<div class="ticks">${ticks}</div></div>
+      ${form}
+      ${whoChips(lot)}`;
+    return;
+  }
+
+  const rows = (lot.sealed || [])
+    .map(
+      (x) => `<div class="srow${x.i === lot.res ? " win" : ""}"><span>${esc(view.names[x.i])}</span><b>$${x.amount}</b></div>`,
+    )
+    .join("");
+
+  let line;
+  if (lot.res === -1) line = lot.tie ? "Ничья в ставках — лот никому" : "Все поставили по $0 — лот не продан";
+  else {
+    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!`;
+    if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
+  }
+  $("turn").innerHTML = line;
+
+  $("lot").innerHTML = `${head}
+    <div class="nm">${esc(lot.name)}</div>
+    <div class="sealed-list">${rows}</div>
+    <div class="acts">${nextButton(lot)}</div>
+    ${whoChips(lot)}`;
+}
+
+function scheduleNext(lot) {
+  if (lot.res === null) return;
+  if (flags.nextLot === lot.index) return;
+  const allowed = view.mode === "local" || view.youAreHost || view.self === lot.res;
+  if (!allowed) return;
+  flags.nextLot = lot.index;
+  const wait = lot.secret ? 4200 : 2500;
+  setTimeout(() => {
+    if (view && view.phase === "auction" && view.lot && view.lot.index === lot.index && view.lot.res !== null) {
+      act({ type: "next" });
+    }
+  }, wait);
+}
+
+function renderBoards(phase) {
+  const revealed = phase === "voting" || phase === "done";
+  const viewer = currentViewerIndex();
+  const voting = phase === "voting";
+  const local = view.mode === "local";
+  const nextVoter = local ? view.votes.next : view.self;
+  const canVote = voting && (local ? true : view.self >= 0) && !(local && view.votes.count >= view.names.length);
+
+  $("boards").innerHTML = view.names
+    .map((nm, i) => {
+      const isViewer = i === viewer;
+      const hidden = !revealed && i !== viewer;
+      const items = view.items[i] || [];
+      const labels = items.map((it) => it.n).join(" · ");
+      const counts = revealed && view.counts ? view.counts[i] : null;
+
+      if (hidden) {
+        return `<div class="board hid${isViewer ? " act" : ""}"><h3>${esc(nm)}</h3><div class="money">$${view.money[i]} осталось</div><svg class="tree" viewBox="0 0 200 240" role="img" aria-label="скрытая ёлка"><path d="M100,40 L150,200 L50,200Z" fill="#ffffff14" stroke="#ffffff33" stroke-width="3" stroke-dasharray="8 6"/><text x="100" y="160" text-anchor="middle" font-size="44" fill="#ffffff66" font-family="Rubik,sans-serif" font-weight="800">?</text></svg><div class="bought">ёлка скрыта до конца игры</div></div>`;
+      }
+
+      let voteBtn = "";
+      if (revealed && !(phase === "done" && view.counts && view.counts.reduce((a, b) => a + b, 0) === 0)) {
+        const mine = view.votes.mine === i;
+        const dis = !canVote || (local && nextVoter !== null && view.votes.count >= view.names.length);
+        const style = `display:${voting ? "inline-block" : "none"}`;
+        voteBtn = `<button type="button" class="vote${mine ? " on" : ""}" data-v="${i}" style="${style}" ${dis ? "disabled" : ""}>${
+          mine ? "твой выбор" : "Самая не очень"
+        }</button>`;
+      }
+
+      const title = `${counts !== null ? `голосов: ${counts} · ` : ""}`;
+      return `<div class="board${isViewer ? " act" : ""}"><h3>${esc(nm)}${local ? "" : view.self === i ? " (ты)" : ""}</h3>
+        <div class="money">$${view.money[i]} осталось</div>
+        ${counts !== null ? `<div class="bought">${title}</div>` : ""}
+        ${fullTree(view.picks[i], view.fresh && view.fresh.p === i ? view.fresh.k : null)}
+        <div class="bought">${labels ? esc(labels) : "ещё ничего не куплено"}</div>${voteBtn}</div>`;
+    })
+    .join("");
+}
+
+// ── клики ────────────────────────────────────────────────────────────────
+
+/** Отправить тайную ставку: суммы на сервер уходят, наружу — только факт. */
+function submitSeal() {
+  const input = $("sealAmt");
+  if (!input || !view || !view.lot) return;
+  const local = view.mode === "local";
+  const money = local ? view.money[view.lot.nextSealer] : view.money[view.self];
+  let amount = Math.floor(Number(input.value));
+  if (!Number.isFinite(amount) || amount < 0) amount = 0;
+  if (amount > money) amount = money;
+  const action = { type: "seal", amount };
+  if (local) action.voter = view.lot.nextSealer;
+  act(action);
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target.closest("button");
+  if (!target) return;
+
+  if (target.id === "add") {
+    if (draft.length < 6) {
+      draft.push("Игрок " + (draft.length + 1));
+      renderNames();
+    }
+    return;
+  }
+  if (target.dataset.del != null) {
+    draft.splice(Number(target.dataset.del), 1);
+    renderNames();
+    return;
+  }
+  if (target.id === "mLocal" || target.id === "mOnline") {
+    setMode(target.id === "mOnline");
+    return;
+  }
+  if (target.id === "localGo") return startLocal();
+  if (target.id === "oCreate") return createRoom();
+  if (target.id === "oJoin") return joinRoom();
+  if (target.id === "lleave") return (location.href = "/");
+  if (target.id === "lstart") return act({ type: "start", mode: "online", budget: view.budget, rpp: view.rpp, seed: Math.floor(Math.random() * 2147483647) });
+  if (target.id === "nx") return act({ type: "next" });
+  if (target.id === "sealGo") return submitSeal();
+  if (target.id === "endg") {
+    if (!target.classList.contains("sure")) {
+      target.classList.add("sure");
+      target.textContent = "Точно завершить? Нажми ещё раз";
+      setTimeout(() => {
+        target.classList.remove("sure");
+        target.textContent = "Завершить игру";
+      }, 4000);
+      return;
+    }
+    return act({ type: "end" });
+  }
+  if (target.id === "again") {
+    flags.nextLot = -1;
+    return send({ type: "reset" });
+  }
+  if (target.dataset.inc != null && target.closest("#lot")) {
+    const inc = Number(target.dataset.inc);
+    return act(inc ? { type: "bid", inc } : { type: "pass" });
+  }
+  if (target.dataset.v != null && target.closest("#boards")) {
+    const targetIndex = Number(target.dataset.v);
+    if (view.mode === "local") return act({ type: "vote", voter: view.votes.count, target: targetIndex });
+    return act({ type: "vote", target: targetIndex });
+  }
+});
+
+document.addEventListener("input", (event) => {
+  const input = event.target;
+  if (input.dataset && input.dataset.i != null) draft[Number(input.dataset.i)] = input.value;
+});
+
+document.addEventListener("change", (event) => {
+  const input = event.target;
+  if (input.id === "hbud" || input.id === "hrpp") {
+    act({ type: "settings", budget: Number($("hbud").value), rpp: Number($("hrpp").value) });
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  if (event.target.id === "ocode") joinRoom();
+  else if (event.target.id === "sealAmt") submitSeal();
+});
+
+// ── конфетти и снег ─────────────────────────────────────────────────────
+
+function confetti() {
+  const colors = ["#d7263d", "#f6c445", "#2ed573", "#1e90ff", "#fff"];
+  for (let i = 0; i < 70; i++) {
+    const bit = document.createElement("i");
+    bit.className = "conf";
+    bit.style.left = Math.random() * 100 + "vw";
+    bit.style.background = colors[i % 5];
+    bit.style.animationDelay = Math.random() * 0.8 + "s";
+    document.body.appendChild(bit);
+    setTimeout(() => bit.remove(), 3600);
+  }
+}
+
+const snow = $("snow");
+if (snow) {
+  snow.innerHTML = Array.from(
+    { length: 40 },
+    () => `<i style="left:${Math.random() * 100}%;animation-duration:${6 + Math.random() * 8}s;animation-delay:-${Math.random() * 12}s;transform:scale(${0.4 + Math.random()})"></i>`,
+  ).join("");
+}
+
+// ── старт ────────────────────────────────────────────────────────────────
+
+$("oname").value = MY_NAME;
+$("ocode").value = "";
+renderNames();
+$("bud").value = "20";
+$("rpp").value = "3";
+setMode(false);
+
+if (ROOM) {
+  setScreen("lobby");
+  connect();
+} else {
+  setScreen("landing");
+}
+
+// Показываем конфетти, когда все проголосовали.
+let celebrated = false;
+setInterval(() => {
+  if (view && view.phase === "done" && !celebrated) {
+    celebrated = true;
+    confetti();
+  }
+  if (view && view.phase !== "done") celebrated = false;
+}, 600);
