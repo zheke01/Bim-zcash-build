@@ -28,6 +28,10 @@ if [[ "$ready" != true ]]; then
   echo "Local Worker did not become ready" >&2
   exit 1
 fi
-for players in 2 3 6; do
-  bun ../e2e/multiplayer.mjs --base http://127.0.0.1:8787 --players "$players"
-done
+if (( $# > 0 )); then
+  "$@"
+else
+  for players in 2 3 6; do
+    bun ../e2e/multiplayer.mjs --base http://127.0.0.1:8787 --players "$players"
+  done
+fi

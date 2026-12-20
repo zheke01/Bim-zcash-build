@@ -1,0 +1,42 @@
+name: Browser smoke (local Worker)
+
+on:
+  pull_request:
+    branches: [main, staging, import/initial-source]
+  push:
+    branches: [qa/browser-smoke]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: "1.5.0"
+      - name: Install and build application
+        working-directory: app
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+      - name: Install locked browser test dependencies
+        working-directory: e2e/browser
+        run: |
+          npm ci --ignore-scripts
+          npm audit --audit-level=high
+      - name: Install Chromium
+        working-directory: e2e/browser
+        run: npm exec --offline -- playwright install --with-deps chromium
+      - name: Run independent browser contexts against ephemeral Worker
+        run: bash e2e/run-local.sh node ../e2e/browser/smoke.cjs
