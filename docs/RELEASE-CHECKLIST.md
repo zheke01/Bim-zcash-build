@@ -20,6 +20,9 @@ Use the signed-in private staging site, fresh room codes, and two independent si
 - [ ] Create and join a lobby; the host alone controls settings/start and lobby changes synchronize. Online room codes are 8 characters (local rooms use an additional l prefix), and the lobby shows them without clipping on a 390 px viewport.
 - [ ] A mid-game reload reclaims the same seat and preserves game state.
 - [ ] Check turn gating, budget enforcement, bid increments, passing, lot settlement and auto-advance.
+- [ ] Check the opening price: $1 in the first half of the lots and $2 in the second, the first bid landing at price minus one plus the step, and never above the player's cash.
+- [ ] Check the budget control: auto follows the round count (14 / 20 / 26), a manual sum survives a change of rounds, and values outside $10–$30 are refused.
+- [ ] Check voting: the button under your own tree is disabled, and a hand-crafted self-vote is refused; equal votes fall to the player with less cash.
 - [ ] Check the turn timer: only the host can change it, the countdown bar follows server time, an idle turn passes automatically, a sealed round gets double time, and disabling the timer arms nothing.
 - [ ] Verify private picks and mystery-box information are visible only to the intended player.
 - [ ] Confirm sealed amounts remain hidden until all bids are submitted; check correct settlement and ties.
@@ -42,6 +45,8 @@ Use the signed-in private staging site, fresh room codes, and two independent si
 If the new-client smoke fails, stop the rollout and coordinate rollback to the recorded prior revision. Verify fresh-session health after rollback. Neither deployment nor rollback should be assumed to erase persistent room data or restore in-flight games; record the impact and communicate a fresh-room/reload procedure. Track remaining work and release evidence before the next attempt.
 
 ## Room lifecycle
+
+- Protocol generation is now 3. PR 4 changed auction rules, so a room persisted by an earlier build (generation 2 or unmarked) is refused with "room from an older version" instead of being reinterpreted under the new rules. Its storage is untouched and no data is migrated; the 24 h idle TTL is what retires it.
 
 - A room with no connected socket is deleted 24 h after its last activity. A room that still holds a socket is never expired, however long it has been quiet.
 - A deploy or rollback does **not** clear Durable Object storage. Previously unmarked rooms without an alarm receive a 24 h retirement alarm on first rejected contact; untouched legacy rooms cannot be enumerated and may remain. Never roll back to a writer with an incompatible protocol without isolating its namespace.

@@ -151,13 +151,14 @@ describe("ставки", () => {
 
 describe("голосование", () => {
   it("завершение игры переводит к голосованию и определяет проигравшего", () => {
-    let s = onlineGame(["alice", "bob"], 20, 2);
+    let s = onlineGame(["alice", "bob", "carol"], 20, 2);
     s = play(s, "alice", { type: "end" });
     expect(s.phase).toBe("voting");
 
     s = play(s, "alice", { type: "vote", target: 1 });
     expect(isGameOver(s).over).toBe(false);
-    s = play(s, "bob", { type: "vote", target: 1 });
+    s = play(s, "bob", { type: "vote", target: 2 });
+    s = play(s, "carol", { type: "vote", target: 1 });
 
     const end = isGameOver(s);
     expect(end.over).toBe(true);
@@ -250,14 +251,15 @@ describe("тайные раунды", () => {
     expect(viewFor(s, "device").lot.sealed.map((x: Any) => x.amount)).toEqual([7, 3]);
   });
 
-  it("ничья в тайных ставках — лот никому", () => {
+  it("ничья в тайных ставках уходит первому по порядку раунда", () => {
     let s = toSecretRound(localGame(["Аня", "Боря"], 20, 2), "device");
+    const turn0 = s.lot.turn0;
     s = play(s, "device", { type: "seal", voter: 0, amount: 4 });
     s = play(s, "device", { type: "seal", voter: 1, amount: 4 });
 
-    expect(s.lot.res).toBe(-1);
-    expect(s.lot.tie).toBe(true);
-    expect(s.money).toEqual([20, 20]);
+    expect(s.lot.res).toBe(turn0);
+    expect(s.money[turn0]).toBe(16);
+    expect(s.money[1 - turn0]).toBe(20);
   });
 
   it("можно поставить ноль", () => {
@@ -352,5 +354,176 @@ describe("authorization", () => {
     expect(outsider.picks).toEqual([null, null]);
     expect(outsider.items).toEqual([[], []]);
     expect(outsider.lot.reveal).toBeNull();
+  });
+});
+
+// ── PR 4: progressive prices, sealed minimums, voting and budgets ────────
+
+/** Both players pass (or seal zero), the lot resolves, the host advances. */
+function passLotLocal(s: Any) {
+  let guard = 0;
+  while (s.lot && s.lot.res === null && guard++ < 12) {
+    if (s.lot.secret) {
+      const next = s.ids.findIndex((_: string, i: number) => !(i in s.lot.sealed));
+      s = play(s, "device", { type: "seal", voter: next, amount: 0 });
+    } else {
+      s = play(s, "device", { type: "pass" });
+    }
+  }
+  return s;
+}
+
+describe("прогрессивные цены", () => {
+  it("в первой половине лоты по $1, во второй — по $2", () => {
+    let s = localGame(["Аня", "Боря"], 20, 2); // 4 лота
+    const prices = [s.lot.sp];
+    for (let i = 0; i < 3; i++) {
+      s = play(passLotLocal(s), "device", { type: "next" });
+      if (s.lot) prices.push(s.lot.sp);
+    }
+    expect(prices).toEqual([1, 1, 2, 2]);
+  });
+
+  it("первая ставка — цена минус один плюс шаг", () => {
+    let s = localGame(["Аня", "Боря"], 20, 2);
+    expect(s.lot.sp).toBe(1);
+    s = play(s, "device", { type: "bid", inc: 2 });
+    expect(s.lot.bid).toBe(2);
+
+    // Lots 1–3 pass by; lot 4 is the first ordinary $2 lot (lot 3 is sealed).
+    for (let i = 0; i < 3; i++) s = play(passLotLocal(s), "device", { type: "next" });
+    expect(s.lot.sp).toBe(2);
+    s = play(s, "device", { type: "bid", inc: 1 });
+    expect(s.lot.bid).toBe(2);
+  });
+
+  it("не даёт поставить больше денег", () => {
+    let s = localGame(["Аня", "Боря"], 20, 2);
+    for (let i = 0; i < 3; i++) s = play(passLotLocal(s), "device", { type: "next" });
+    s = { ...s, money: [3, 20], lot: { ...s.lot, turn: 0, lead: null, bid: 0, out: [] } };
+    expect(rejected(s, "device", { type: "bid", inc: 5 }).error).toContain("денег");
+    expect(validateAction(s, "device", { type: "bid", inc: 2 }).ok).toBe(true);
+  });
+
+  it("исключает тех, кому не хватает на вход", () => {
+    let s = localGame(["Аня", "Боря"], 20, 2);
+    s = play(passLotLocal(s), "device", { type: "next" }); // lot 2
+    s = play(passLotLocal(s), "device", { type: "next" }); // lot 3 (sealed)
+    s = { ...s, money: [1, 20] };
+    s = play(passLotLocal(s), "device", { type: "next" }); // lot 4, $2
+    expect(s.lot.sp).toBe(2);
+    expect(s.lot.out).toContain(0);
+  });
+
+  it("не застревает, когда вход не по карману никому", () => {
+    let s = localGame(["Аня", "Боря"], 20, 2);
+    s = play(passLotLocal(s), "device", { type: "next" });
+    s = { ...s, money: [1, 1] };
+    s = play(passLotLocal(s), "device", { type: "next" }); // lot 3 sealed, then lot 4 unaffordable
+    expect(s.phase).toBe("voting");
+    expect(s.lot).toBeNull();
+  });
+});
+
+describe("тайные ставки: минимум и порядок", () => {
+  it("положительная ставка не ниже входа, ноль — пас", () => {
+    let s = toSecretRound(localGame(["Аня", "Боря"], 20, 2), "device");
+    expect(s.lot.sp).toBe(2);
+    expect(rejected(s, "device", { type: "seal", voter: 0, amount: 1 }).error).toContain("минимальная");
+    s = play(s, "device", { type: "seal", voter: 0, amount: 2 });
+    expect(s.lot.sealed[0]).toBe(2);
+  });
+
+  it("все по нулю — лот не продан", () => {
+    let s = toSecretRound(localGame(["Аня", "Боря"], 20, 2), "device");
+    s = play(s, "device", { type: "seal", voter: 0, amount: 0 });
+    s = play(s, "device", { type: "seal", voter: 1, amount: 0 });
+    expect(s.lot.res).toBe(-1);
+    expect(s.money).toEqual([20, 20]);
+  });
+});
+
+describe("голосование: запрет и тай-брейк", () => {
+  it("нельзя голосовать за себя — онлайн и на телефоне", () => {
+    let online = onlineGame(["alice", "bob"], 20, 2);
+    online = play(online, "alice", { type: "end" });
+    expect(rejected(online, "alice", { type: "vote", target: 0 }).error).toContain("себя");
+
+    let local = localGame(["Аня", "Боря"], 20, 2);
+    local = play(local, "device", { type: "end" });
+    expect(rejected(local, "device", { type: "vote", voter: 0, target: 0 }).error).toContain("себя");
+  });
+
+  it("при равных голосах проигрывает тот, у кого меньше денег", () => {
+    let s = localGame(["Аня", "Боря", "Вика", "Гоша"], 20, 2);
+    s = play(s, "device", { type: "end" });
+    s = { ...s, money: [20, 10, 12, 20] };
+
+    s = play(s, "device", { type: "vote", voter: 0, target: 1 });
+    s = play(s, "device", { type: "vote", voter: 1, target: 2 });
+    s = play(s, "device", { type: "vote", voter: 2, target: 1 });
+    s = play(s, "device", { type: "vote", voter: 3, target: 2 });
+
+    const end = isGameOver(s);
+    expect(end.over).toBe(true);
+    expect(end.winner).toBe("Боря");
+    expect(end.tie).toBe(false);
+  });
+
+  it("равные голоса и равные деньги — ничья", () => {
+    let s = localGame(["Аня", "Боря", "Вика", "Гоша"], 20, 2);
+    s = play(s, "device", { type: "end" });
+    s = play(s, "device", { type: "vote", voter: 0, target: 1 });
+    s = play(s, "device", { type: "vote", voter: 1, target: 2 });
+    s = play(s, "device", { type: "vote", voter: 2, target: 1 });
+    s = play(s, "device", { type: "vote", voter: 3, target: 2 });
+
+    const end = isGameOver(s);
+    expect(end.over).toBe(true);
+    expect(end.tie).toBe(true);
+    expect(end.winner).toBeNull();
+  });
+});
+
+describe("бюджеты", () => {
+  const startLocal = (rpp: number, budgetAuto: boolean, budget?: number) =>
+    play(setup(["host"]), "host", {
+      type: "start",
+      mode: "local",
+      names: ["A", "B"],
+      rpp,
+      budgetAuto,
+      budget,
+      seed: 3,
+    });
+
+  it("авто: 14 / 20 / 26 по числу раундов", () => {
+    expect(startLocal(2, true).budget).toBe(14);
+    expect(startLocal(3, true).budget).toBe(20);
+    expect(startLocal(4, true).budget).toBe(26);
+  });
+
+  it("ручная сумма сохраняется", () => {
+    const s = startLocal(3, false, 17);
+    expect(s.budget).toBe(17);
+    expect(s.budgetAuto).toBe(false);
+  });
+
+  it("смена раундов пересчитывает авто и не трогает ручной", () => {
+    let auto = play(setup(["host"]), "host", { type: "settings", budgetAuto: true, rpp: 2 });
+    expect(auto.budget).toBe(14);
+    auto = play(auto, "host", { type: "settings", rpp: 4 });
+    expect(auto.budget).toBe(26);
+
+    let manual = play(setup(["host"]), "host", { type: "settings", budget: 17, budgetAuto: false, rpp: 3 });
+    manual = play(manual, "host", { type: "settings", rpp: 4 });
+    expect(manual.budget).toBe(17);
+  });
+
+  it("отклоняет бюджет вне 10..30 и нецелый", () => {
+    const s = setup(["host"]);
+    expect(rejected(s, "host", { type: "settings", budget: 9, budgetAuto: false }).ok).toBe(false);
+    expect(rejected(s, "host", { type: "settings", budget: 31, budgetAuto: false }).ok).toBe(false);
+    expect(rejected(s, "host", { type: "settings", budget: 12.5, budgetAuto: false }).ok).toBe(false);
   });
 });

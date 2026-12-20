@@ -330,6 +330,16 @@ describe("legacy persisted rooms", () => {
     a.ws.close();
   });
 
+  it("refuses a room persisted with the previous protocol generation", async () => {
+    const room = uniq("legacy-v2");
+    await seedRoom(room, { status: "playing", seats: ["pja1b2c3d4"], state: null, result: null, protocol: 2 });
+
+    const a = await open(room);
+    a.send({ type: "join", token: token() });
+    expect((await a.error()).error).toMatch(/older version/);
+    a.ws.close();
+  });
+
   it("refuses a room whose seats were written before seats were hashed", async () => {
     const room = uniq("legacy-rollback");
     await seedRoom(room, { status: "playing", seats: ["pja1b2c3d4", "pja1b2c3d5"], state: null, result: null });
@@ -348,13 +358,13 @@ describe("legacy persisted rooms", () => {
     expect(first.status).toBe("playing");
 
     const after = await readRoom(room);
-    expect(after.game.protocol).toBe(2);
+    expect(after.game.protocol).toBe(3);
     expect(after.game.seats).toHaveLength(1);
     expect(after.game.lastActivity).toBeGreaterThan(0);
     a.ws.close();
     const b = await open(room);
     await join(b);
-    expect((await readRoom(room)).game.protocol).toBe(2);
+    expect((await readRoom(room)).game.protocol).toBe(3);
     b.ws.close();
   });
 
@@ -376,7 +386,7 @@ describe("legacy persisted rooms", () => {
 
   it("accepts a current-protocol room that already has seats", async () => {
     const room = uniq("current-seats");
-    await seedRoom(room, { status: "waiting", seats: ["pja1b2c3d4"], state: null, result: null, protocol: 2 });
+    await seedRoom(room, { status: "waiting", seats: ["pja1b2c3d4"], state: null, result: null, protocol: 3 });
 
     const a = await open(room);
     const first = await join(a);
@@ -406,7 +416,7 @@ describe("idle expiry", () => {
       seats: ["pja1b2c3d4"],
       state: null,
       result: null,
-      protocol: 2,
+      protocol: 3,
       lastActivity: Date.now() - 25 * 60 * 60 * 1000,
     });
 
@@ -425,7 +435,7 @@ describe("idle expiry", () => {
       seats: ["pja1b2c3d4"],
       state: null,
       result: null,
-      protocol: 2,
+      protocol: 3,
       lastActivity: Date.now() - 25 * 60 * 60 * 1000,
     });
 
@@ -670,9 +680,12 @@ describe("turn timers", () => {
     expect(left).toBeGreaterThan(17_000);
     expect(left).toBeLessThanOrEqual(20_000);
 
+    const sp = view.lot.sp as number;
+    expect(sp).toBe(2);
+
     const markA = a.frames.length;
     const markB = b.frames.length;
-    a.send({ type: "action", action: { type: "seal", amount: 1, turnId: view.turnId } });
+    a.send({ type: "action", action: { type: "seal", amount: sp + 1, turnId: view.turnId } });
     const partial = await waitNew(a, markA, f => f.view?.lot?.sealedCount === 1, "first sealed bid");
     const hidden = await waitNew(b, markB, f => f.view?.lot?.sealedCount === 1, "private sealed bid");
     expect(partial.view.deadline).toBe(view.deadline);
@@ -685,8 +698,34 @@ describe("turn timers", () => {
     await scheduler.wait(800);
 
     const { game } = await readRoom(room);
-    expect(Object.values(game.state.lot.sealed).sort()).toEqual([0, 1]);
+    expect(Object.values(game.state.lot.sealed).sort()).toEqual([0, sp + 1]);
     expect(game.state.lot.res).not.toBeNull();
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("resolves an online sealed tie by the round's turn order, not arrival order", async () => {
+    const room = uniq("sealed-order");
+    const { a, b } = await startOnlineGame(room, 10);
+    await passLot(a, b);
+    await passLot(a, b);
+
+    const view = a.last.view;
+    const turn0 = view.lot.turn0 as number;
+    const sp = view.lot.sp as number;
+    const inOrder = turn0 === 0 ? a : b;
+    const outOfOrder = inOrder === a ? b : a;
+
+    // The out-of-order player's bid arrives first, so arrival order and turn
+    // order disagree. The lot must still go to the round's first player.
+    const mark = a.frames.length;
+    outOfOrder.send({ type: "action", action: { type: "seal", amount: sp + 1, turnId: view.turnId } });
+    await waitNew(a, mark, f => f.view?.lot?.sealedCount === 1, "out-of-order seal");
+    const mark2 = a.frames.length;
+    inOrder.send({ type: "action", action: { type: "seal", amount: sp + 1, turnId: view.turnId } });
+    const done = await waitNew(a, mark2, f => f.view?.lot?.res !== null, "tie resolved");
+    expect(done.view.lot.res).toBe(turn0);
+
     a.ws.close();
     b.ws.close();
   });

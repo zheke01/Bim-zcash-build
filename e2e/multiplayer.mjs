@@ -220,7 +220,10 @@ async function main() {
         if (v.lot.yourSeal !== null) continue;
         check("sealed amounts stay hidden while bidding", clients.every(c => c.last.view.lot.sealed.length === 0));
         const count = v.lot.sealedCount;
-        const amount = Math.min(v.money[i], (i % 3) + 1);
+        const sp = v.lot.sp ?? 1;
+        // Positive bids must clear the opening price; a seat that cannot afford
+        // it still has the valid zero (pass) option.
+        const amount = v.money[i] < sp ? 0 : Math.min(v.money[i], Math.max(sp, (i % 3) + 1));
         await advance(clients, clients[i], {type: "seal", amount}, v => v.lot.index === lot.index && v.lot.sealedCount === count + 1, "seal accepted");
         const remaining = clients[0].last.view.lot.res === null;
         if (remaining) check("partial sealed bids remain private", clients.every(c => c.last.view.lot.sealed.length === 0));

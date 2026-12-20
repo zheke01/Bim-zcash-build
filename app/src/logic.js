@@ -89,7 +89,12 @@ const CAT_DROP = { id: "catdrop", n: "Кот уронил ёлку" };
 const PICK_KEYS = ["fluff", "snow", "lights", "orn", "tinsel", "top", "gifts", "lame"];
 const MYSTERY_NAME = "Мистери бокс";
 const MYSTERY_CAT = "Сюрприз";
-const BUDGETS = [10, 20, 30];
+const BUDGET_MIN = 10;
+const BUDGET_MAX = 30;
+/** Default budget by rounds per player: about $6–7 per lot. */
+const BUDGET_BY_RPP = { 2: 14, 3: 20, 4: 26 };
+const budgetDefault = (rpp) => BUDGET_BY_RPP[rpp] ?? 20;
+const validBudget = (value) => Number.isInteger(value) && value >= BUDGET_MIN && value <= BUDGET_MAX;
 const ROUNDS = [2, 3, 4];
 /** Seconds per turn; 0 disables the timer. Mirrors TIMER_OPTIONS in timers.ts. */
 const TIMERS = [0, 10, 15, 20, 30];
@@ -202,8 +207,17 @@ function ownedItems(pick) {
 function tally(state) {
   const counts = state.ids.map((_, i) => state.voteOrder.filter((v) => state.votes[v] === i).length);
   const max = counts.reduce((m, c) => (c > m ? c : m), 0);
-  const winners = state.ids.map((_, i) => i).filter((i) => counts[i] === max && max > 0);
-  return { counts, max, winners };
+  const worst = state.ids.map((_, i) => i).filter((i) => counts[i] === max && max > 0);
+
+  // Равные голоса решает кошелёк: у кого меньше денег, тот и «хуже».
+  let winners = worst;
+  let cashTiebreak = false;
+  if (worst.length > 1) {
+    const least = Math.min(...worst.map((i) => state.money[i]));
+    winners = worst.filter((i) => state.money[i] === least);
+    cashTiebreak = winners.length < worst.length;
+  }
+  return { counts, max, winners, cashTiebreak };
 }
 
 // ── setup ────────────────────────────────────────────────────────────────
@@ -215,6 +229,7 @@ export function setup(players) {
     host: list[0] ?? null,
     mode: null, // "local" | "online"
     budget: 20,
+    budgetAuto: true,
     rpp: 3,
     timerSec: DEFAULT_TIMER,
     entries: [], // регистрации онлайн-игроков: [{id, name}]
@@ -253,7 +268,8 @@ export function validateAction(state, playerId, action) {
     case "settings": {
       if (s.phase !== "lobby") return no("игра уже началась");
       if (playerId !== s.host) return no("настройки меняет ведущий");
-      if (a.budget != null && !BUDGETS.includes(a.budget)) return no("бюджет: 10, 20 или 30");
+      if (a.budget != null && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
+      if (a.budgetAuto != null && typeof a.budgetAuto !== "boolean") return no("неизвестный режим бюджета");
       if (a.rpp != null && !ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
       if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       return ok();
@@ -263,7 +279,8 @@ export function validateAction(state, playerId, action) {
       if (s.phase !== "lobby") return no("игра уже началась");
       if (playerId !== s.host) return no("игру начинает ведущий");
       if (a.mode !== "local" && a.mode !== "online") return no("неизвестный режим");
-      if (!BUDGETS.includes(a.budget)) return no("бюджет: 10, 20 или 30");
+      if (a.budget != null && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
+      if (a.budgetAuto === false && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
       if (!ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
       if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       if (!Number.isInteger(a.seed) || a.seed < 0) return no("нужна затравка");
@@ -287,7 +304,9 @@ export function validateAction(state, playerId, action) {
       if (s.lot.out.includes(s.lot.turn)) return no("ты уже пас");
       if (a.type === "pass") return ok();
       if (![1, 2, 5].includes(a.inc)) return no("ставка: +$1, +$2 или +$5");
-      if (s.lot.bid + a.inc > s.money[s.lot.turn]) return no("не хватает денег");
+      // Первая ставка — «цена минус один плюс шаг», как в артефакте.
+      const next = s.lot.bid === 0 ? s.lot.sp - 1 + a.inc : s.lot.bid + a.inc;
+      if (next > s.money[s.lot.turn]) return no("не хватает денег");
       return ok();
     }
 
@@ -307,6 +326,8 @@ export function validateAction(state, playerId, action) {
       if (voter in s.lot.sealed) return no("ты уже поставил");
       if (!Number.isInteger(a.amount) || a.amount < 0) return no("сумма — целое число от 0");
       if (a.amount > s.money[voter]) return no("не хватает денег");
+      // Ноль — это пас и допустим всегда; положительная ставка — не ниже входа.
+      if (a.amount > 0 && a.amount < s.lot.sp) return no(`минимальная ставка — $${s.lot.sp}`);
       return ok();
     }
 
@@ -334,6 +355,9 @@ export function validateAction(state, playerId, action) {
       } else {
         if (!s.ids.includes(playerId)) return no("зритель не голосует");
       }
+      // За себя голосовать нельзя — сервер проверяет это независимо от кнопки.
+      const voterIndex = s.mode === "local" ? a.voter : s.ids.indexOf(playerId);
+      if (target === voterIndex) return no("за себя голосовать нельзя");
       return ok();
     }
 
@@ -365,11 +389,23 @@ function isSecretRound(index) {
   return (index + 1) % SECRET_EVERY === 0;
 }
 
+/**
+ * Цена входа в лот: $1 в первой половине и $2 со второй.
+ * `index` — номер лота с нуля, как в артефакте.
+ */
+function startPrice(index, total) {
+  return 1 + Math.floor((2 * index) / Math.max(1, total));
+}
+
 function startLot(s) {
   const n = s.ids.length;
-  const canBid = (p) => s.money[p] >= 1;
+  const total = s.lots.length;
 
-  while (s.li < s.lots.length && !s.ids.some((_, i) => canBid(i))) s.li++;
+  let price = startPrice(s.li, total);
+  while (s.li < s.lots.length && !s.ids.some((_, i) => s.money[i] >= price)) {
+    s.li++;
+    price = startPrice(s.li, total);
+  }
   if (s.li >= s.lots.length) {
     s.phase = "voting";
     s.lot = null;
@@ -377,7 +413,7 @@ function startLot(s) {
     return;
   }
 
-  const out = s.ids.map((_, i) => i).filter((i) => !canBid(i));
+  const out = s.ids.map((_, i) => i).filter((i) => s.money[i] < price);
   let turn = s.first % n;
   while (out.includes(turn)) turn = (turn + 1) % n;
   s.first = (s.first + 1) % n;
@@ -388,6 +424,8 @@ function startLot(s) {
     k: def.k,
     id: def.id,
     secret,
+    sp: price, // стартовая цена лота
+    turn0: turn, // первый игрок раунда: решает ничьи в тайных ставках
     bid: 0,
     lead: null,
     out,
@@ -502,6 +540,18 @@ function advance(s, rng) {
 }
 
 /** Все поставили вслепую — открываем суммы. */
+/**
+ * Ничью в тайных ставках решает порядок хода этого раунда: первый по кругу
+ * от `turn0`, а не тот, чьё сообщение долетело раньше.
+ */
+function firstInRoundOrder(from, candidates, n) {
+  for (let step = 0; step < n; step++) {
+    const index = (from + step) % n;
+    if (candidates.includes(index)) return index;
+  }
+  return candidates[0];
+}
+
 function resolveSecret(s, rng) {
   const lot = s.lot;
   const entries = lot.order.map((i) => ({ i, amount: lot.sealed[i] }));
@@ -509,26 +559,23 @@ function resolveSecret(s, rng) {
   lot.list = entries;
 
   const max = entries.reduce((m, e) => (e.amount > m ? e.amount : m), 0);
-  const top = entries.filter((e) => e.amount === max);
-
   if (max === 0) {
-    lot.res = -1;
-    s.fresh = null;
-    return;
-  }
-  if (top.length > 1) {
-    lot.tie = true;
+    // Все поставили по нулю — лот не продан.
+    lot.tie = false;
     lot.res = -1;
     s.fresh = null;
     return;
   }
 
-  const winner = top[0];
-  s.money[winner.i] -= winner.amount;
-  lot.bid = winner.amount;
-  lot.lead = winner.i;
-  lot.res = winner.i;
-  grantLot(s, winner.i, lot, rng);
+  const top = entries.filter((e) => e.amount === max).map((e) => e.i);
+  const winner = top.length === 1 ? top[0] : firstInRoundOrder(lot.turn0, top, s.ids.length);
+
+  s.money[winner] -= max;
+  lot.bid = max;
+  lot.lead = winner;
+  lot.res = winner;
+  lot.tie = false;
+  grantLot(s, winner, lot, rng);
 }
 
 function startAuction(s, seed) {
@@ -584,16 +631,25 @@ export function applyAction(state, playerId, action) {
     }
 
     case "settings": {
-      if (a.budget != null) s.budget = a.budget;
       if (a.rpp != null) s.rpp = a.rpp;
       if (a.timerSec != null) s.timerSec = a.timerSec;
+      // Авто следует за числом раундов; ручная сумма не перезаписывается.
+      if (a.budgetAuto === true) s.budgetAuto = true;
+      else if (a.budget != null) {
+        s.budgetAuto = false;
+        s.budget = a.budget;
+      }
+      if (s.budgetAuto) s.budget = budgetDefault(s.rpp);
       return s;
     }
 
     case "start": {
       s.seed = a.seed >>> 0;
-      s.budget = a.budget;
       s.rpp = a.rpp;
+      // Авто только по явному флагу или когда сумма не передана вовсе;
+      // присланная сумма считается ручной настройкой.
+      s.budgetAuto = a.budgetAuto === true || a.budget == null;
+      s.budget = s.budgetAuto ? budgetDefault(a.rpp) : a.budget;
       s.timerSec = TIMERS.includes(a.timerSec) ? a.timerSec : (s.timerSec ?? DEFAULT_TIMER);
       if (a.mode === "local") {
         const names = a.names.slice(0, 6).map(cleanName);
@@ -612,7 +668,7 @@ export function applyAction(state, playerId, action) {
 
     case "bid": {
       const lot = s.lot;
-      lot.bid += a.inc;
+      lot.bid = lot.bid === 0 ? lot.sp - 1 + a.inc : lot.bid + a.inc;
       lot.lead = lot.turn;
       advance(s, R());
       s.seed = rng.seed();
@@ -672,7 +728,7 @@ export function applyAction(state, playerId, action) {
 
 export function isGameOver(state) {
   if (state.phase !== "done") return { over: false };
-  const { counts, winners } = tally(state);
+  const { counts, winners, cashTiebreak } = tally(state);
   const tie = winners.length !== 1;
   return {
     over: true,
@@ -680,6 +736,7 @@ export function isGameOver(state) {
     tie,
     winners: winners.map((i) => state.names[i]),
     counts,
+    cashTiebreak,
   };
 }
 
@@ -723,6 +780,8 @@ export function viewFor(state, playerId) {
           : [],
 
       tie: !!s.lot.tie,
+      sp: s.lot.sp ?? 1,
+      turn0: s.lot.turn0 ?? 0,
     };
   }
 
@@ -735,6 +794,7 @@ export function viewFor(state, playerId) {
     host: s.host,
     youAreHost: s.host === playerId,
     budget: s.budget,
+    budgetAuto: s.budgetAuto !== false,
     rpp: s.rpp,
     timerSec: s.timerSec ?? DEFAULT_TIMER,
     names: s.names,

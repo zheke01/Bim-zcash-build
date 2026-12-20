@@ -44,8 +44,13 @@ import { armDeadline, expiryActions, isTurnDue, turnKey, type TimerState } from 
  *
  * An occupied room without this marker predates this lifecycle version. Its
  * state cannot be assumed compatible and is refused until retired.
+ *
+ * 3 — PR 4: progressive opening prices, sealed bids at or above the opening
+ * price with order-based tie-breaks, self-vote prohibition and the cash
+ * tie-break, plus automatic budgets. A game persisted with generation 2 would
+ * be silently reinterpreted under the new rules, so it is refused instead.
  */
-export const PROTOCOL = 2;
+export const PROTOCOL = 3;
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
 interface Game {
