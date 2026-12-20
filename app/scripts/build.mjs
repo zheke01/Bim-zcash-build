@@ -67,6 +67,8 @@ if (!clientBundle.success) {
 }
 
 await rm(resolve(clientDir, "room-code.js"), { force: true });
+await rm(resolve(clientDir, "audio.js"), { force: true });
+await rm(resolve(clientDir, "audio.d.ts"), { force: true });
 await rm(resolve(clientDir, "room-code.d.ts"), { force: true });
 
 const sha = (buf) => createHash("sha256").update(buf).digest("hex").slice(0, 12);
@@ -99,6 +101,7 @@ if (!html.includes('src="/client.js"')) {
 
 const stamped = html
   .replace('src="/client.js"', `src="/client.js?v=${entry}"`)
+  .replaceAll(/(src|href)="(\/art\/[^"]+\.webp)"/g, (_, attr, path) => `${attr}="${path}?v=${entry}"`)
   .replace("</head>", `<meta name="build" content="${entry}"></head>`);
 
 await writeFile(indexPath, stamped);

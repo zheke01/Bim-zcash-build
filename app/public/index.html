@@ -22,20 +22,8 @@
       name="twitter:image"
       content="https://d2ol7oe51mr4n9.cloudfront.net/user_34EATLpCuUQms924rG2sdxIkl6F/9860980e-40ab-4586-9da8-33aeb5baf24d.png"
     />
-    <link
-      rel="icon"
-      href="https://d2ol7oe51mr4n9.cloudfront.net/user_34EATLpCuUQms924rG2sdxIkl6F/fa19a014-ad69-4b48-a308-143006747d44.png"
-    />
-    <link
-      rel="apple-touch-icon"
-      href="https://d2ol7oe51mr4n9.cloudfront.net/user_34EATLpCuUQms924rG2sdxIkl6F/fa19a014-ad69-4b48-a308-143006747d44.png"
-    />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700;800&family=Pacifico&display=swap"
-      rel="stylesheet"
-    />
+    <link rel="icon" href="/art/logo.webp" />
+    <link rel="apple-touch-icon" href="/art/logo.webp" />
     <style>
       :root {
         color-scheme: light dark;
@@ -86,6 +74,12 @@
       main { position: relative; z-index: 1; max-width: 1100px; margin: auto; padding: 18px 16px 40px; }
       header { text-align: center; }
       h1 { font: 400 clamp(32px, 6vw, 52px)/1.05 Pacifico, cursive; margin: 6px 0 2px; color: var(--gold); }
+      #snd { display: block; margin: 10px auto 0; padding: 0 14px; background: #ffffff18; color: #fff8ef; border: 1px solid #ffffff44; font-size: 14px; }
+      .brand-logo { display: block; width: clamp(122px, 30vw, 190px); height: auto; margin: 0 auto; object-fit: contain; }
+      body { background: radial-gradient(ellipse at 50% 0%, #28634c 0%, transparent 65%), var(--bg); }
+      .panel, .lot { border: 1px solid #d7b97966; }
+      .board { border: 1px solid #d7b97955; }
+      .lot .ic { max-width: 100%; }
       .sub { margin: 0; color: #cfe3d6; }
 
       .panel {
@@ -210,8 +204,9 @@
     <div id="snow"></div>
     <main>
       <header>
-        <h1>Собери ёлку</h1>
+        <h1><img class="brand-logo" src="/art/logo.webp" alt="Build a Tree — Собери ёлку" width="520" height="520" /></h1>
         <p class="sub" id="sub">Аукцион на 2–6 игроков</p>
+        <button id="snd" type="button" aria-label="Музыка и звуки" aria-pressed="true">🔊 Звук</button>
       </header>
 
       <section class="panel" id="landing">
