@@ -9,6 +9,8 @@
 import { isRoomCode, newRoomCode } from "./room-code.js";
 import { installAudio } from "./audio.js";
 import { renderPayment, handlePayment } from "./payment-ui.js";
+import { t, locale, setLanguage, localizeStatic, catalogueLabel, errorLabel } from "./i18n.js";
+import { exportTree } from "./tree-export.js";
 
 const $ = (id) => document.getElementById(id);
 const audio = installAudio($("snd"));
@@ -226,7 +228,7 @@ function fullTree(pk, fresh) {
   const arr = (k) => (Array.isArray(pk[k]) ? pk[k].filter(Boolean) : []);
   const has = (k) => arr(k).length > 0;
   const tid = has("fluff") ? "fluffy" : "reg";
-  let s = `<svg class="tree" viewBox="0 0 200 240" role="img" aria-label="ёлка"><ellipse cx="100" cy="232" rx="90" ry="6" fill="#ffffff22"/>`;
+  let s = `<svg class="tree" viewBox="0 0 200 240" role="img" ${t("aria-label=\"ёлка\"", "aria-label=\"Christmas tree\"")}><ellipse cx="100" cy="232" rx="90" ry="6" fill="#ffffff22"/>`;
   const wrap = (k, c) => `<g${fresh === k ? ' class="drop"' : ""}>${c}</g>`;
 
   s += wrap("fluff", treeSvg(tid));
@@ -295,7 +297,7 @@ function setConn(open) {
   if (!el) return;
   el.hidden = !open;
   el.className = "conn" + (open ? " fast" : "");
-  el.textContent = open ? "⚡ связь мгновенная" : "переподключаемся…";
+  el.textContent = open ? t("⚡ связь мгновенная", "⚡ connected") : t("переподключаемся…", "Reconnecting…");
 }
 
 function connect() {
@@ -348,17 +350,17 @@ function flashError(text) {
     const notice = $("lwait");
     clearTimeout(errorTimer);
     notice.classList.add("bad");
-    notice.textContent = "Эта комната создана в старой версии игры и больше не откроется. ";
+    notice.textContent = t("Эта комната создана в старой версии игры и больше не откроется. ", "This room was created by an older version and can no longer be opened. ");
     const btn = document.createElement("button");
     btn.type = "button";
     btn.id = "newroom";
-    btn.textContent = "Новая комната";
+    btn.textContent = t("Новая комната", "New room");
     btn.style.cssText = "margin-left:6px;padding:4px 12px;border-radius:10px;background:var(--gold);color:#3a2a00;font-weight:700";
     notice.appendChild(btn);
     return;
   }
 
-  el.textContent = text;
+  el.textContent = errorLabel(text);
   el.classList.add("bad");
   clearTimeout(errorTimer);
   errorTimer = setTimeout(() => {
@@ -386,14 +388,14 @@ const launch = (() => {
   }
 })();
 
-let draft = ["Игрок 1", "Игрок 2"];
+let draft = [t("Игрок 1", "Player 1"), t("Игрок 2", "Player 2")];
 
 function renderNames() {
   $("names").innerHTML = draft
     .map(
       (n, i) =>
-        `<div class="nrow"><input id="nm${i}" data-i="${i}" value="${esc(n)}" maxlength="14" aria-label="Игрок ${i + 1}">${
-          draft.length > 2 ? `<button data-del="${i}" type="button" aria-label="Убрать игрока">✕</button>` : ""
+        `<div class="nrow"><input id="nm${i}" data-i="${i}" value="${esc(n)}" maxlength="14" ${t("aria-label=\"Игрок ", "aria-label=\"Player ")}${i + 1}">${
+          draft.length > 2 ? `<button data-del="${i}" type="button" ${t("aria-label=\"Убрать игрока\"", "aria-label=\"Remove player\"")}>✕</button>` : ""
         }</div>`,
     )
     .join("");
@@ -418,7 +420,7 @@ function syncBudgetPreview() {
   const auto = $("budAuto").checked;
   $("bud").disabled = auto;
   if (auto) $("bud").value = String(autoBudget(rpp));
-  $("budHint").textContent = auto ? `Авто: $${autoBudget(rpp)} при ${rpp} раундах` : "Своя сумма: от $10 до $30";
+  $("budHint").textContent = auto ? `${t("Авто: $", "Auto: $")}${autoBudget(rpp)}${t(" при ", " for ")}${rpp}${t(" раундах", " rounds")}` : t("Своя сумма: от $10 до $30", "Custom budget: $10–$30");
 }
 
 function sendLocalStart() {
@@ -429,11 +431,11 @@ function sendLocalStart() {
 
 function startLocal() {
   const names = draft.map((n) => n.trim()).filter(Boolean).slice(0, 6);
-  if (names.length < 2) return landingError("Нужно минимум два игрока");
+  if (names.length < 2) return landingError(t("Нужно минимум два игрока", "At least two players are required"));
   const rpp = Number($("rpp").value);
   const budgetAuto = $("budAuto").checked;
   const budget = budgetAuto ? autoBudget(rpp) : Number($("bud").value);
-  if (!Number.isInteger(budget) || budget < 10 || budget > 30) return landingError("Бюджет: целое от 10 до 30");
+  if (!Number.isInteger(budget) || budget < 10 || budget > 30) return landingError(t("Бюджет: целое от 10 до 30", "Budget must be an integer from 10 to 30"));
   const seed = Math.floor(Math.random() * 2147483647);
   try {
     sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, budgetAuto, rpp, seed, timerSec: Number($("timer").value) }));
@@ -444,7 +446,7 @@ function startLocal() {
 
 function createRoom() {
   const name = $("oname").value.trim().slice(0, 14);
-  if (!name) return landingError("Напиши своё имя");
+  if (!name) return landingError(t("Напиши своё имя", "Enter your name"));
   MY_NAME = name;
   write("elka:name", name);
   landingError("");
@@ -453,9 +455,9 @@ function createRoom() {
 
 function joinRoom() {
   const name = $("oname").value.trim().slice(0, 14);
-  if (!name) return landingError("Напиши своё имя");
+  if (!name) return landingError(t("Напиши своё имя", "Enter your name"));
   const code = $("ocode").value.trim().toLowerCase();
-  if (!isRoomCode(code)) return landingError("Код комнаты — 8 символов");
+  if (!isRoomCode(code)) return landingError(t("Код комнаты — 8 символов", "Room code — 8 characters"));
   MY_NAME = name;
   write("elka:name", name);
   landingError("");
@@ -482,7 +484,7 @@ function onState(msg) {
       sendLocalStart();
     } else if (!LOCAL && !view.entries.some((e) => e.id === ME) && !flags.register) {
       flags.register = true;
-      act({ type: "register", name: MY_NAME || "Игрок" });
+      act({ type: "register", name: MY_NAME || t("Игрок", "Player") });
     }
   }
   if (view.phase !== "lobby") {
@@ -499,10 +501,10 @@ function setScreen(name) {
   $("game").hidden = name !== "game";
   $("sub").textContent =
     name === "landing"
-      ? "Аукцион на 2–6 игроков · ставь или пасуй, пока не кончатся деньги"
+      ? t("Аукцион на 2–6 игроков · ставь или пасуй, пока не кончатся деньги", "Auction for 2–6 players · bid or pass until your money runs out")
       : name === "lobby"
-        ? "Онлайн-комната"
-        : `Аукцион · бюджет $${view ? view.budget : 20} у каждого`;
+        ? t("Онлайн-комната", "Online room")
+        : `${t("Аукцион · бюджет $", "Auction · budget $")}${view ? view.budget : 20}${t(" у каждого", " each")}`;
 }
 
 function render() {
@@ -522,11 +524,11 @@ function render() {
 function renderLobby() {
   const online = view.mode !== "local";
   $("lcode").textContent = ROOM.toUpperCase();
-  $("lset").textContent = `Бюджет $${view.budget} · ${view.rpp} раунда на игрока · ${view.timerSec ? view.timerSec + " с на ход" : "без таймера"}`;
+  $("lset").textContent = `${t("Бюджет $", "Budget $")}${view.budget} · ${view.rpp}${t(" раунда на игрока", " rounds per player")} · ${view.timerSec ? view.timerSec + t(" с на ход", " s per turn") : t("без таймера", "no timer")}`;
 
   const list = online ? view.entries : view.names.map((n, i) => ({ id: "L" + i, name: n }));
   $("lplayers").innerHTML =
-    list.map((p) => `<li>${esc(p.name)}${p.id === ME ? " (ты)" : ""}${p.id === view.host ? " · ведущий" : ""}</li>`).join("") ||
+    list.map((p) => `<li>${esc(p.name)}${p.id === ME ? t(" (ты)", " (you)") : ""}${p.id === view.host ? t(" · ведущий", " · host") : ""}</li>`).join("") ||
     "<li>…</li>";
 
   const host = view.youAreHost;
@@ -534,7 +536,7 @@ function renderLobby() {
   $("hbud").value = String(view.budget);
   $("hbud").disabled = view.budgetAuto !== false;
   $("hbudAuto").checked = view.budgetAuto !== false;
-  $("hbudHint").textContent = view.budgetAuto !== false ? `Авто: $${view.budget} при ${view.rpp} раундах` : `Своя сумма: $${view.budget}`;
+  $("hbudHint").textContent = view.budgetAuto !== false ? `${t("Авто: $", "Auto: $")}${view.budget}${t(" при ", " for ")}${view.rpp}${t(" раундах", " rounds")}` : `${t("Своя сумма: $", "Custom budget: $")}${view.budget}`;
   $("hrpp").value = String(view.rpp);
   $("htimer").value = String(view.timerSec ?? 15);
   $("lstart").hidden = !host;
@@ -542,9 +544,9 @@ function renderLobby() {
   renderPayment($("lpayment"), LOCAL ? null : view.payment, host);
   $("lwait").textContent = host
     ? list.length < 2
-      ? "Ждём хотя бы ещё одного игрока…"
-      : `Игроков: ${list.length}. Можно начинать!`
-    : "Ждём, пока ведущий начнёт игру…";
+      ? t("Ждём хотя бы ещё одного игрока…", "Waiting for at least one more player…")
+      : `${t("Игроков: ", "Players: ")}${list.length}${t(". Можно начинать!", ". Ready to start!")}`
+    : t("Ждём, пока ведущий начнёт игру…", "Waiting for the host to start…");
 }
 
 function currentViewerIndex() {
@@ -565,17 +567,17 @@ function renderGame() {
 
   $("rnd").textContent =
     phase === "auction" && lot
-      ? `Раунд ${lot.index} из ${lot.total} · ${lot.cat}${lot.secret ? " · вслепую" : ""}`
+      ? `${t("Раунд ", "Round ")}${lot.index}${t(" из ", " of ")}${lot.total} · ${catalogueLabel(lot.cat)}${lot.secret ? t(" · вслепую", " · sealed bids") : ""}`
       : phase === "voting"
-        ? "Ёлки раскрыты · голосование"
-        : "Итоги";
+        ? t("Ёлки раскрыты · голосование", "Trees revealed · voting")
+        : t("Итоги", "Results");
 
   $("endg").hidden = phase !== "auction" || !view.youAreHost;
   $("again").hidden = !view.youAreHost;
   $("again").disabled = !!view.payment?.settlement && !view.payment.settlement.reported;
   renderPayment($("gpayment"), view.payment, view.youAreHost);
   $("endg").classList.remove("sure");
-  $("endg").textContent = "Завершить игру";
+  $("endg").textContent = t("Завершить игру", "End game");
 
   $("final").classList.toggle("show", phase === "done");
   $("lot").style.display = phase === "auction" ? "" : "none";
@@ -583,9 +585,9 @@ function renderGame() {
   if (phase === "voting") {
     if (local) {
       const voter = view.votes.next !== null ? view.names[view.ids.indexOf(view.votes.next)] : "";
-      $("turn").innerHTML = `Голосует <b>${esc(voter)}</b> · ${Math.min(view.votes.count + 1, view.names.length)} из ${view.names.length}`;
+      $("turn").innerHTML = `${t("Голосует <b>", "Voting: <b>")}${esc(voter)}</b> · ${Math.min(view.votes.count + 1, view.names.length)}${t(" из ", " of ")}${view.names.length}`;
     } else {
-      $("turn").innerHTML = view.votes.mine === null ? "У кого самая не очень ёлка? Жми кнопку под ёлкой" : "Голос принят · можно передумать, пока голосуют все";
+      $("turn").innerHTML = view.votes.mine === null ? t("У кого самая не очень ёлка? Жми кнопку под ёлкой", "Which tree is the worst? Tap the button below it") : t("Голос принят · можно передумать, пока голосуют все", "Vote received · you can change it until everyone votes");
     }
   }
 
@@ -602,9 +604,9 @@ function renderGame() {
     const counts = view.counts || [];
     const max = counts.reduce((m, c) => (c > m ? c : m), 0);
     $("ftitle").textContent =
-      winners.length > 1 ? `Ничья: ${winners.map((i) => view.names[i]).join(" и ")}` : `Самая не очень ёлка у ${view.names[winners[0]]}!`;
+      winners.length > 1 ? `${t("Ничья: ", "Tie: ")}${winners.map((i) => view.names[i]).join(t(" и ", " and "))}` : `${t("Самая не очень ёлка у ", "The worst tree belongs to ")}${view.names[winners[0]]}!`;
     $("fsub").textContent =
-      "Потрачено: " + view.names.map((n, i) => `${n} $${view.spent[i]}`).join(", ") + (max === 0 ? " · никто не проголосовал" : "") + (view.cashTiebreak ? " · равные голоса: решает остаток денег" : "");
+      t("Потрачено: ", "Spent: ") + view.names.map((n, i) => `${n} $${view.spent[i]}`).join(", ") + (max === 0 ? t(" · никто не проголосовал", " · nobody voted") : "") + (view.cashTiebreak ? t(" · равные голоса: решает остаток денег", " · tied votes: remaining cash decides") : "");
   }
 }
 
@@ -615,7 +617,7 @@ function whoChips(lot) {
 }
 
 function nextButton(lot) {
-  return `<button type="button" class="next" id="nx">${lot.index < lot.total ? "Следующий раунд" : "К голосованию"} →</button><div class="bid" style="width:100%">сам переключится через пару секунд</div>`;
+  return `<button type="button" class="next" id="nx">${lot.index < lot.total ? t("Следующий раунд", "Next round") : t("К голосованию", "Go to voting")} →</button><div class="bid" style="width:100%">${t("сам переключится через пару секунд", "automatically continues in a few seconds")}</div>`;
 }
 
 /**
@@ -638,7 +640,7 @@ function tickTimer() {
   const wrap = $("tmr");
   if (wrap) wrap.classList.toggle("low", left <= 5000);
   const label = $("tmrLeft");
-  if (label) label.textContent = Math.ceil(left / 1000) + " с";
+  if (label) label.textContent = Math.ceil(left / 1000) + t(" с", " s");
 }
 setInterval(tickTimer, 200);
 
@@ -647,13 +649,13 @@ function renderBid(lot) {
   const mine = view.mode === "local" || view.self === lot.turn;
   let line;
   if (!done) {
-    if (view.mode === "local") line = `Ход: <b>${esc(view.names[lot.turn])}</b> · у него $${view.money[lot.turn]}`;
-    else line = mine ? `Твой ход! У тебя $${view.money[lot.turn]}` : `Ход: <b>${esc(view.names[lot.turn])}</b> · ждём ставку`;
+    if (view.mode === "local") line = `${t("Ход: <b>", "Turn: <b>")}${esc(view.names[lot.turn])}</b>${t(" · у него $", " · has $")}${view.money[lot.turn]}`;
+    else line = mine ? `${t("Твой ход! У тебя $", "Your turn! You have $")}${view.money[lot.turn]}` : `${t("Ход: <b>", "Turn: <b>")}${esc(view.names[lot.turn])}</b>${t(" · ждём ставку", " · waiting for a bid")}`;
   } else if (lot.res === -1) {
-    line = "Лот никто не купил";
+    line = t("Лот никто не купил", "Nobody bought the lot");
   } else {
-    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!` + (lot.tie ? " · равные ставки, решает порядок раунда" : "");
-    if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
+    line = `<b>${esc(view.names[lot.res])}</b>${t(" забирает лот за $", " wins the lot for $")}${lot.bid}!` + (lot.tie ? t(" · равные ставки, решает порядок раунда", " · tied bids: round order decides") : "");
+    if (lot.reveal) line += `${t("<br>В коробке: <b>", "<br>In the box: <b>")}${esc(catalogueLabel(lot.reveal))}</b>`;
   }
   $("turn").innerHTML = line;
 
@@ -665,16 +667,16 @@ function renderBid(lot) {
           // Первая ставка — «цена входа минус один плюс шаг».
           const next = lot.bid ? lot.bid + i : sp - 1 + i;
           return `<button type="button" data-inc="${i}" ${next > money || !mine ? "disabled" : ""}>${
-            lot.bid ? "+$" + i : "Ставлю $" + next
+            lot.bid ? "+$" + i : t("Ставлю $", "Bid $") + next
           }</button>`;
         })
-        .join("") + `<button type="button" class="pass" data-inc="0" ${mine ? "" : "disabled"}>Пас</button>`
+        .join("") + `<button type="button" class="pass" data-inc="0" ${mine ? "" : "disabled"}${t(">Пас</button>", ">Pass</button>")}`
     : nextButton(lot);
 
   $("lot").innerHTML = `${icon(lot.k, lot.id).replace("<svg ", '<svg class="ic" ')}
     ${timerBar(lot)}
-    <div class="nm">${esc(lot.name)}</div>
-    <div class="bid">${lot.lead !== null ? `Ставка ${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `Ставок пока нет<b>от $${sp}</b>`}</div>
+    <div class="nm">${esc(catalogueLabel(lot.name))}</div>
+    <div class="bid">${lot.lead !== null ? `${t("Ставка ", "Bid ")}${esc(view.names[lot.lead])}<b>$${lot.bid}</b>` : `${t("Ставок пока нет<b>от $", "No bids yet<b>from $")}${sp}</b>`}</div>
     <div class="acts">${buttons}</div>
     ${whoChips(lot)}`;
   tickTimer();
@@ -693,11 +695,11 @@ function renderSecret(lot) {
 
     $("turn").innerHTML = local
       ? who
-        ? `Тайный раунд · ставит <b>${esc(who)}</b> · никто не видит сумму`
-        : "Тайный раунд"
+        ? `${t("Тайный раунд · ставит <b>", "Sealed-bid round · bidding: <b>")}${esc(who)}</b>${t(" · никто не видит сумму", " · the amount is hidden")}`
+        : t("Тайный раунд", "Sealed-bid round")
       : lot.yourSeal === null
-        ? "Тайный раунд · назови сумму вслепую"
-        : "Ставка принята · ждём остальных";
+        ? t("Тайный раунд · назови сумму вслепую", "Sealed-bid round · enter your secret bid")
+        : t("Ставка принята · ждём остальных", "Bid received · waiting for the others");
 
     const ticks = Array.from(
       { length: lot.sealedTotal },
@@ -705,14 +707,14 @@ function renderSecret(lot) {
     ).join("");
 
     const form = needSeal
-      ? `<div class="sealrow"><input id="sealAmt" type="number" min="0" max="${money}" inputmode="numeric" placeholder="0–${money}" aria-label="Твоя ставка"><button type="button" id="sealGo">Поставить</button></div>
-        <div class="hint2">${local ? `у ${esc(who || "")}` : "у тебя"} $${money} · 0 (пас) или от $${lot.sp ?? 1}</div>`
-      : `<div class="hint2">Ждём остальных…</div>`;
+      ? `<div class="sealrow"><input id="sealAmt" type="number" min="0" max="${money}" inputmode="numeric" placeholder="0–${money}" ${t("aria-label=\"Твоя ставка\"", "aria-label=\"Your bid\"")}><button type="button" id="sealGo"${t(">Поставить</button>", ">Bid</button>")}</div>
+        <div class="hint2">${local ? t(`у ${esc(who || "")}`, `${esc(who || "")} has`) : t("у тебя", "you have")} $${money}${t(" · 0 (пас) или от $", " · 0 (pass) or from $")}${lot.sp ?? 1}</div>`
+      : `<div class="hint2"${t(">Ждём остальных…</div>", ">Waiting for the others…</div>")}`;
 
     $("lot").innerHTML = `${head}
       ${timerBar(lot)}
-      <div class="nm">${esc(lot.name)}</div>
-      <div class="bid">тайные ставки: поставили ${lot.sealedCount} из ${lot.sealedTotal}<div class="ticks">${ticks}</div></div>
+      <div class="nm">${esc(catalogueLabel(lot.name))}</div>
+      <div class="bid">${t("тайные ставки: поставили ", "sealed bids: received ")}${lot.sealedCount}${t(" из ", " of ")}${lot.sealedTotal}<div class="ticks">${ticks}</div></div>
       ${form}
       ${whoChips(lot)}`;
     tickTimer();
@@ -726,15 +728,15 @@ function renderSecret(lot) {
     .join("");
 
   let line;
-  if (lot.res === -1) line = lot.tie ? "Ничья в ставках — лот никому" : "Все поставили по $0 — лот не продан";
+  if (lot.res === -1) line = lot.tie ? t("Ничья в ставках — лот никому", "Tied bids — no sale") : t("Все поставили по $0 — лот не продан", "Everyone bid $0 — no sale");
   else {
-    line = `<b>${esc(view.names[lot.res])}</b> забирает лот за $${lot.bid}!` + (lot.tie ? " · равные ставки, решает порядок раунда" : "");
-    if (lot.reveal) line += `<br>В коробке: <b>${esc(lot.reveal)}</b>`;
+    line = `<b>${esc(view.names[lot.res])}</b>${t(" забирает лот за $", " wins the lot for $")}${lot.bid}!` + (lot.tie ? t(" · равные ставки, решает порядок раунда", " · tied bids: round order decides") : "");
+    if (lot.reveal) line += `${t("<br>В коробке: <b>", "<br>In the box: <b>")}${esc(catalogueLabel(lot.reveal))}</b>`;
   }
   $("turn").innerHTML = line;
 
   $("lot").innerHTML = `${head}
-    <div class="nm">${esc(lot.name)}</div>
+    <div class="nm">${esc(catalogueLabel(lot.name))}</div>
     <div class="sealed-list">${rows}</div>
     <div class="acts">${nextButton(lot)}</div>
     ${whoChips(lot)}`;
@@ -763,18 +765,21 @@ function renderBoards(phase) {
   const selfIndex = local ? (view.votes.next ? view.ids.indexOf(view.votes.next) : -1) : view.self;
   const canVote = voting && (local ? true : view.self >= 0) && !(local && view.votes.count >= view.names.length);
 
+  if (!revealed) $("exportStatus").textContent = "";
   $("boards").innerHTML = view.names
     .map((nm, i) => {
       const isViewer = i === viewer;
       const hidden = !revealed && i !== viewer;
       const items = view.items[i] || [];
-      const labels = items.map((it) => it.n).join(" · ");
+      const labels = items.map((it) => catalogueLabel(it.n)).join(" · ");
       const counts = revealed && view.counts ? view.counts[i] : null;
 
       if (hidden) {
-        return `<div class="board hid${isViewer ? " act" : ""}"><h3>${esc(nm)}</h3><div class="money">$${view.money[i]} осталось</div><svg class="tree" viewBox="0 0 200 240" role="img" aria-label="скрытая ёлка"><path d="M100,40 L150,200 L50,200Z" fill="#ffffff14" stroke="#ffffff33" stroke-width="3" stroke-dasharray="8 6"/><text x="100" y="160" text-anchor="middle" font-size="44" fill="#ffffff66" font-family="Rubik,sans-serif" font-weight="800">?</text></svg><div class="bought">ёлка скрыта до конца игры</div></div>`;
+        return `<div class="board hid${isViewer ? " act" : ""}"><h3>${esc(nm)}</h3><div class="money">$${view.money[i]}${t(" осталось", " left")}</div><svg class="tree" viewBox="0 0 200 240" role="img" ${t("aria-label=\"скрытая ёлка\"", "aria-label=\"Hidden tree\"")}><path d="M100,40 L150,200 L50,200Z" fill="#ffffff14" stroke="#ffffff33" stroke-width="3" stroke-dasharray="8 6"/><text x="100" y="160" text-anchor="middle" font-size="44" fill="#ffffff66" font-family="Rubik,sans-serif" font-weight="800">?</text></svg><div class="bought">${t("ёлка скрыта до конца игры", "tree hidden until the end")}</div></div>`;
       }
 
+      const canExport = revealed && (local || view.self === i);
+      const exportButtons = canExport ? '<div class="tree-export"><button type="button" data-export="download">'+t("Скачать PNG","Download PNG")+'</button><button type="button" data-export="share">'+t("Поделиться","Share")+'</button></div>' : "";
       let voteBtn = "";
       if (revealed && !(phase === "done" && view.counts && view.counts.reduce((a, b) => a + b, 0) === 0)) {
         const mine = view.votes.mine === i;
@@ -783,16 +788,16 @@ function renderBoards(phase) {
         const dis = !canVote || own || (local && nextVoter !== null && view.votes.count >= view.names.length);
         const style = `display:${voting ? "inline-block" : "none"}`;
         voteBtn = `<button type="button" class="vote${mine ? " on" : ""}" data-v="${i}" style="${style}" ${dis ? "disabled" : ""}>${
-          own ? "своя ёлка" : mine ? "твой выбор" : "Самая не очень"
+          own ? t("своя ёлка", "your own tree") : mine ? t("твой выбор", "your choice") : t("Самая не очень", "Worst tree")
         }</button>`;
       }
 
-      const title = `${counts !== null ? `голосов: ${counts} · ` : ""}`;
-      return `<div class="board${isViewer ? " act" : ""}"><h3>${esc(nm)}${local ? "" : view.self === i ? " (ты)" : ""}</h3>
-        <div class="money">$${view.money[i]} осталось</div>
+      const title = `${counts !== null ? `${t("голосов: ", "votes: ")}${counts} · ` : ""}`;
+      return `<div class="board${isViewer ? " act" : ""}"><h3>${esc(nm)}${local ? "" : view.self === i ? t(" (ты)", " (you)") : ""}</h3>
+        <div class="money">$${view.money[i]}${t(" осталось", " left")}</div>
         ${counts !== null ? `<div class="bought">${title}</div>` : ""}
         ${fullTree(view.picks[i], view.fresh && view.fresh.p === i ? view.fresh.k : null)}
-        <div class="bought">${labels ? esc(labels) : "ещё ничего не куплено"}</div>${voteBtn}</div>`;
+        <div class="bought">${labels ? esc(labels) : t("ещё ничего не куплено", "Nothing bought yet")}</div>${voteBtn}${exportButtons}</div>`;
     })
     .join("");
 }
@@ -808,21 +813,64 @@ function submitSeal() {
   const amount = Number(input.value);
   const minimum = view.lot.sp ?? 1;
   if (!Number.isInteger(amount) || amount < 0 || amount > money || (amount !== 0 && amount < minimum)) {
-    return flashError(`Ставка: 0 или целое от $${minimum} до $${money}`);
+    return flashError(`${t("Ставка: 0 или целое от $", "Bid: 0 or an integer from $")}${minimum}${t(" до $", " to $")}${money}`);
   }
   const action = { type: "seal", amount };
   if (local) action.voter = view.lot.nextSealer;
   act(action);
 }
 
+let exportBusy = false;
+async function handleTreeExport(button) {
+  if (exportBusy || !view || !["voting","done"].includes(view.phase)) return;
+  const card = button.closest(".board");
+  const tree = card?.querySelector("svg.tree");
+  if (!tree || card.classList.contains("hid")) return;
+  exportBusy = true;
+  const status=$("exportStatus");
+  status.textContent=t("Готовим изображение…","Preparing image…");
+  try {
+    const result=await exportTree(tree,button.dataset.export==="share");
+    status.textContent=result==="shared"?t("Изображение отправлено","Image shared"):
+      result==="cancelled"?t("Отправка отменена","Sharing cancelled"):
+      result==="fallback"?t("Изображение скачано — его можно отправить из галереи","Image downloaded — share it from your gallery"):
+      t("Изображение скачано","Image downloaded");
+  } catch {
+    status.textContent=t("Не удалось сохранить изображение. Попробуйте ещё раз.","Could not save the image. Please try again.");
+  } finally { exportBusy=false; }
+}
+
+function switchLanguage() {
+  const previous=locale();
+  const oldDefaults=previous==="en"?"Player ":"Игрок ";
+  const sealed=$("sealAmt")?.value;
+  const next=previous==="en"?"ru":"en";
+  setLanguage(next);
+  const url=new URL(location.href);
+  if(url.searchParams.has("lang")) { url.searchParams.set("lang",next); history.replaceState(null,"",url); }
+  draft=draft.map((name,i)=>name===oldDefaults+(i+1)?t("Игрок ","Player ")+(i+1):name);
+  localizeStatic();
+  audio.refresh();
+  renderNames();
+  syncBudgetPreview();
+  if(retiredRoom) flashError("older version");
+  else if(view) render();
+  else setScreen(ROOM?"lobby":"landing");
+  if(sealed!==undefined && $("sealAmt")) $("sealAmt").value=sealed;
+  $("err").textContent="";
+  $("exportStatus").textContent="";
+}
+
 document.addEventListener("click", (event) => {
   const target = event.target.closest("button");
   if (!target) return;
+  if (target.id === "langSwitch") return switchLanguage();
+  if (target.dataset.export) return void handleTreeExport(target);
   if (target.dataset.pay) return handlePayment(target, view?.payment, act);
 
   if (target.id === "add") {
     if (draft.length < 6) {
-      draft.push("Игрок " + (draft.length + 1));
+      draft.push(t("Игрок ", "Player ") + (draft.length + 1));
       renderNames();
     }
     return;
@@ -847,10 +895,10 @@ document.addEventListener("click", (event) => {
   if (target.id === "endg") {
     if (!target.classList.contains("sure")) {
       target.classList.add("sure");
-      target.textContent = "Точно завершить? Нажми ещё раз";
+      target.textContent = t("Точно завершить? Нажми ещё раз", "End the game? Tap again to confirm");
       setTimeout(() => {
         target.classList.remove("sure");
-        target.textContent = "Завершить игру";
+        target.textContent = t("Завершить игру", "End game");
       }, 4000);
       return;
     }
@@ -883,7 +931,7 @@ document.addEventListener("change", (event) => {
   if (input.id === "hbudAuto") return act({ type: "settings", budgetAuto: input.checked });
   if (input.id === "hbud") {
     const budget = Number(input.value);
-    if (!Number.isInteger(budget) || budget < 10 || budget > 30) return flashError("Бюджет: целое от 10 до 30");
+    if (!Number.isInteger(budget) || budget < 10 || budget > 30) return flashError(t("Бюджет: целое от 10 до 30", "Budget must be an integer from 10 to 30"));
     return act({ type: "settings", budget, budgetAuto: false });
   }
 });
@@ -919,6 +967,7 @@ if (snow) {
 
 // ── старт ────────────────────────────────────────────────────────────────
 
+localizeStatic();
 $("oname").value = MY_NAME;
 $("ocode").value = "";
 renderNames();
