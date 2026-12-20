@@ -7,8 +7,10 @@
  */
 
 import { isRoomCode, newRoomCode } from "./room-code.js";
+import { installAudio } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
+const audio = installAudio($("snd"));
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => "&#" + c.charCodeAt(0) + ";");
 
 const params = new URLSearchParams(location.search);
@@ -461,7 +463,9 @@ function joinRoom() {
 
 function onState(msg) {
   lastMsg = msg;
+  const previous = view;
   view = msg.view;
+  audio.transition(previous, view);
   if (view && typeof view.serverNow === "number") serverOffset = view.serverNow - performance.now();
 
   if (!view) {
@@ -622,6 +626,7 @@ function tickTimer() {
   const fill = $("tmrFill");
   if (!fill || !view || !view.deadline || !view.timerSec) return;
   const left = Math.max(0, view.deadline - (performance.now() + serverOffset));
+  audio.tick(view.turnId, left);
   const totalMs = (view.lot && view.lot.secret ? 2 : 1) * view.timerSec * 1000;
   fill.style.width = Math.min(100, (left / totalMs) * 100).toFixed(1) + "%";
   const wrap = $("tmr");

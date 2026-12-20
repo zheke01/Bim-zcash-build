@@ -7,9 +7,41 @@ const base = 'http://127.0.0.1:8787';
   try {
     const a = await b.newContext({viewport:{width:390,height:844}});
     const c = await b.newContext({viewport:{width:1280,height:900}});
+    await a.addInitScript(() => {
+      window.audioConstructed = 0;
+      const Original = window.AudioContext;
+      if (Original) window.AudioContext = class extends Original {
+        constructor(...args) { super(...args); window.audioConstructed++; }
+      };
+    });
     const host=await a.newPage(),guest=await c.newPage();
     for(const p of [host,guest]) p.on('pageerror',e=>errors.push(e.message));
-    await host.goto(base); await host.locator('#mOnline').click(); await host.locator('#oname').fill('QA Host'); await host.locator('#oCreate').click();
+    await host.goto(base);
+    await host.locator('.brand-logo').waitFor();
+    await host.waitForFunction(() => document.querySelector('.brand-logo').naturalWidth > 0);
+    assert.equal(await host.evaluate(() => window.audioConstructed),0,"no autoplay before gesture");
+    await host.locator('#snd').click();
+    assert.equal(await host.locator('#snd').getAttribute('aria-pressed'),'false');
+    await host.reload();
+    assert.equal(await host.locator('#snd').getAttribute('aria-pressed'),'false');
+    assert.equal(await host.evaluate(() => window.audioConstructed),0);
+    await host.locator('#snd').click();
+    await host.waitForFunction(() => window.audioConstructed === 1);
+    await host.locator('#snd').click();
+    console.log('PASS audio is gesture-gated and mute survives reload');
+    const art = await host.evaluate(async () => {
+      const manifest = await (await fetch('/version.json')).json();
+      const names = Object.keys(manifest.assets).filter(p => p.startsWith('art/') && p.endsWith('.webp'));
+      const loaded = await Promise.all(names.map(async name => {
+        const img = new Image(); img.src = '/' + name + '?v=' + manifest.v;
+        await img.decode(); return img.naturalWidth > 0 && img.naturalHeight > 0;
+      }));
+      return { total: names.length, valid: loaded.every(Boolean), fits: document.documentElement.scrollWidth <= innerWidth };
+    });
+    assert.equal(art.total,22);
+    assert.ok(art.valid && art.fits);
+    console.log('PASS all local artwork decodes and mobile landing fits');
+    await host.locator('#mOnline').click(); await host.locator('#oname').fill('QA Host'); await host.locator('#oCreate').click();
     await host.locator('#lplayers').getByText('QA Host').waitFor();
     const code=(await host.locator('#lcode').innerText()).trim();
     assert.match(code,/^[A-Z0-9]{8}$/); assert.equal(await host.locator('#stagingBadge').count(),0);
@@ -30,6 +62,9 @@ const base = 'http://127.0.0.1:8787';
     await guest.waitForFunction(() => document.querySelector('#lset').textContent.includes('$30') && document.querySelector('#lset').textContent.includes('3'));
     await host.locator('#lstart').click();
     await host.locator('#game').waitFor();await guest.locator('#game').waitFor();
+    assert.ok(await host.locator('#boards svg.tree image[href*="/art/tree.webp"]').count() > 0);
+    assert.ok(await host.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('PASS layered tree art renders without horizontal overflow');
     const bar = await host.locator('#tmrFill').count();
     assert.equal(bar, 1, 'timer bar is rendered');
     const w1 = parseFloat((await host.locator('#tmrFill').evaluate(el => el.style.width)) || '100');
