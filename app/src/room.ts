@@ -37,6 +37,7 @@ import type { Env } from "./env";
 import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
 import { idleDeadline, nextAlarmAt, shouldExpireIdle, shouldReschedule } from "./alarm";
+import { armDeadline, expiryActions, isTurnDue, turnKey, type TimerState } from "./timers";
 
 /**
  * Protocol generation of the persisted game.
@@ -62,6 +63,8 @@ interface Game {
   lastActivity?: number;
   /** Epoch ms when the current turn expires; reserved for the turn timer. */
   turnEndsAt?: number | null;
+  /** Unique identity of the current auction decision, including untimed turns. */
+  turnId?: string | null;
 }
 
 /**
@@ -204,11 +207,74 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  /**
+   * Re-arm the turn deadline after a state transition.
+   *
+   * `previousKey` is the decision point before the transition: when it did not
+   * move (a sealed submission online, a reconnect, a spectator's rejected
+   * action) the running deadline is kept, so nobody can extend or reset a clock
+   * by refreshing or by a second seal.
+   */
+  private armTimer(game: Game, previousKey: string | null): void {
+    const state = game.state as TimerState;
+    const active = state.phase === "auction" && state.lot !== null && state.lot.res === null;
+    if (!active) game.turnId = null;
+    else if (!game.turnId || previousKey !== turnKey(state)) game.turnId = crypto.randomUUID();
+    game.turnEndsAt = armDeadline({
+      state: game.state as TimerState,
+      previousKey,
+      currentDeadline: game.turnEndsAt ?? null,
+      now: Date.now(),
+    });
+  }
+
+  /**
+   * Apply whatever the clock owes: pass the player whose turn expired, or submit
+   * zeros for everyone who has not sealed.
+   *
+   * Idempotent by construction — every step goes through `validateAction`, and a
+   * second call finds nothing left to do because the deadline has moved or
+   * cleared. A restarted Durable Object, a duplicated alarm and two racing
+   * clients therefore cannot double-process a turn.
+   */
+  private expireTurn(game: Game): boolean {
+    if (!isTurnDue(game.turnEndsAt ?? null, Date.now())) return false;
+
+    let changed = false;
+    for (const step of expiryActions(game.state as TimerState)) {
+      if (!isTurnDue(game.turnEndsAt ?? null, Date.now())) break;
+      const verdict = logic.validateAction(game.state, step.playerId, step.action);
+      if (!verdict.ok) continue;
+      const before = turnKey(game.state as TimerState);
+      game.state = logic.applyAction(game.state, step.playerId, step.action);
+      this.armTimer(game, before);
+      changed = true;
+    }
+
+    if (!changed) {
+      // Nothing left to expire (already resolved, or no valid step).
+      game.turnEndsAt = null;
+      return true; // Persist the cleared deadline rather than reschedule it forever.
+    }
+
+    const end = logic.isGameOver(game.state);
+    if (end.over) {
+      game.status = "over";
+      game.result = end;
+    }
+    return true;
+  }
+
   // ── protocol helpers ───────────────────────────────────────────────────
 
   /** Everyone's view of the room. Each player sees only `viewFor(state, them)`. */
   private broadcast(game: Game, conns: Conns): Out[] {
     const connected = Object.keys(conns).length;
+    // One clock read per broadcast: every recipient is told the same "now", so a
+    // client can compute the remaining time from an offset instead of its own
+    // clock.
+    const now = Date.now();
+    const deadline = game.turnEndsAt ?? null;
     return Object.entries(conns).map(([connId, playerId]) => ({
       to: connId,
       data: {
@@ -217,7 +283,9 @@ export class Room extends DurableObject<Env> {
         seats: game.seats,
         you: playerId,
         connected,
-        view: game.state ? logic.viewFor(game.state, playerId) : null,
+        view: game.state
+          ? { ...(logic.viewFor(game.state, playerId) as Record<string, unknown>), deadline, serverNow: now, turnId: game.turnId ?? null }
+          : null,
         result: game.result,
         meta: META,
       },
@@ -300,22 +368,26 @@ export class Room extends DurableObject<Env> {
     await this.webSocketClose(ws);
   }
 
-  /** Shared alarm: idle retirement now, turn-expiry dispatch in PR 3. */
+  /** Shared alarm: turn expiry first, idle retirement second. */
   override async alarm(): Promise<void> {
     try {
-      const { game } = await this.load();
+      const { game, conns } = await this.load();
       const now = Date.now();
-      const connected = this.ctx.getWebSockets().length;
 
-      // Only an empty room is ever deleted; a live one just re-arms.
+      // Turn expiry is a game action: apply it, persist it, tell everybody.
+      if (!isLegacyRoom(game) && game.state && isTurnDue(game.turnEndsAt ?? null, now) && this.expireTurn(game)) {
+        await this.save(game, conns);
+        await this.dispatch(this.broadcast(game, conns));
+        return;
+      }
+
+      // Idle retirement.
+      const connected = this.ctx.getWebSockets().length;
       if (shouldExpireIdle({ lastActivity: game.lastActivity ?? 0, connected }, now)) {
-        await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
         return;
       }
 
-      // The turn-expiry branch (timer PR) runs before this point and moves the
-      // deadline forward; here we only push the idle deadline.
       const from = connected > 0 ? now : (game.lastActivity ?? now);
       await this.scheduleAlarm(game, idleDeadline(from));
     } catch (err) {
@@ -363,6 +435,10 @@ export class Room extends DurableObject<Env> {
         game.state = logic.setup(game.seats);
         game.status = "playing";
       }
+      // Existing protocol-2 games from before timers acquire a fresh decision
+      // on first reconnect. An existing deadline/identifier is never extended.
+      if (game.state && game.turnId === undefined) this.armTimer(game, null);
+      if (game.state) this.expireTurn(game);
       await this.save(game, conns);
       return this.broadcast(game, conns);
     }
@@ -373,11 +449,36 @@ export class Room extends DurableObject<Env> {
     if (msg.type === "action") {
       if (game.status !== "playing") return this.error(connId, "game is not in progress");
       if (!game.seats.includes(playerId)) return this.error(connId, "spectators cannot act");
+
+      // A turn action that arrives after its deadline loses to the clock: apply
+      // the automatic move, persist it, and tell this client the turn is gone.
+      // end / next / vote are not time-limited.
+      const action = msg.action as { type?: unknown; turnId?: unknown } | null;
+      const actionType = action?.type;
+      const isTurnAction = actionType === "bid" || actionType === "pass" || actionType === "seal";
+      if (isTurnAction && isTurnDue(game.turnEndsAt ?? null, Date.now()) && this.expireTurn(game)) {
+        await this.save(game, conns);
+        return [...this.broadcast(game, conns), ...this.error(connId, "время вышло")];
+      }
+
+      // A socket can survive a release. Initialize pre-timer state and give it
+      // a fresh view first, rather than accepting an unscoped old-client move.
+      if (isTurnAction && game.turnId === undefined && game.state) {
+        this.armTimer(game, null);
+        await this.save(game, conns);
+        return [...this.broadcast(game, conns), ...this.error(connId, "ход изменился — обнови игру")];
+      }
+
       // logic.js is the authority on whether an action is legal, and it is
       // consulted BEFORE any state is written.
       const verdict = logic.validateAction(game.state, playerId, msg.action);
       if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid action");
+      if (isTurnAction && (!game.turnId || action?.turnId !== game.turnId)) {
+        return this.error(connId, "ход изменился — обнови игру");
+      }
+      const before = turnKey(game.state as TimerState);
       game.state = logic.applyAction(game.state, playerId, msg.action);
+      this.armTimer(game, before);
       const end = logic.isGameOver(game.state);
       if (end.over) {
         game.status = "over";
@@ -394,6 +495,8 @@ export class Room extends DurableObject<Env> {
     game.state = enough ? logic.setup(game.seats) : null;
     game.status = enough ? "playing" : "waiting";
     game.result = null;
+    game.turnEndsAt = null;
+    game.turnId = null;
     await this.save(game, conns);
     return this.broadcast(game, conns);
   }
