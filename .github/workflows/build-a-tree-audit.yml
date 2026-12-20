@@ -1,0 +1,39 @@
+name: Build-a-Tree candidate audit (local only)
+on:
+  push:
+    branches: [qa/build-a-tree-audit]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Syntax and fixture checks
+        run: |
+          python3 -m compileall -q tests
+          python3 - <<'PY'
+          import pathlib,re,subprocess
+          for p in pathlib.Path('game').glob('*.html'):
+              source='\n'.join(re.findall(r'<script>(.*?)</script>',p.read_text(),re.S))
+              assert source
+              subprocess.run(['node','--check'],input=source,text=True,check=True)
+          PY
+          node --check game/local-runtime.js
+      - name: Install locked QR test dependency
+        working-directory: tests
+        run: npm ci --ignore-scripts
+      - name: Install browser test runtime
+        run: |
+          python3 -m venv /tmp/tree-venv
+          /tmp/tree-venv/bin/pip install playwright==1.51.0
+          /tmp/tree-venv/bin/python -m playwright install --with-deps chromium
+      - name: Exercise original local browser scenarios with synthetic testnet addresses
+        run: |
+          set -o pipefail
+          timeout 240 /tmp/tree-venv/bin/python -u tests/test_online_game.py | tee /tmp/online.log
+          grep -Fx 'errs []' /tmp/online.log
+          timeout 120 /tmp/tree-venv/bin/python -u tests/test_turn_timer.py | tee /tmp/timer.log
+          grep -Fx 'errs []' /tmp/timer.log
