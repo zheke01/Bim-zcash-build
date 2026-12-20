@@ -319,7 +319,7 @@ describe("полная партия", () => {
         }
         if (lot.secret) {
           const next = s.ids.findIndex((_: string, i: number) => !(i in lot.sealed));
-          s = play(s, "device", { type: "seal", voter: next, amount: Math.min(2 + (next % 3), s.money[next]) });
+          s = play(s, "device", { type: "seal", voter: next, amount: s.money[next] < lot.sp ? 0 : Math.min(Math.max(lot.sp, 2 + (next % 3)), s.money[next]) });
           continue;
         }
         const turn = lot.turn;
@@ -525,5 +525,48 @@ describe("бюджеты", () => {
     expect(rejected(s, "host", { type: "settings", budget: 9, budgetAuto: false }).ok).toBe(false);
     expect(rejected(s, "host", { type: "settings", budget: 31, budgetAuto: false }).ok).toBe(false);
     expect(rejected(s, "host", { type: "settings", budget: 12.5, budgetAuto: false }).ok).toBe(false);
+  });
+});
+
+describe("PR4 review edge cases", () => {
+  it("auto-passes sealed seats below opening price even with timers disabled", () => {
+    let s = localGame(["A", "B"], 20, 2);
+    s = play(passLotLocal(s), "device", { type: "next" });
+    s = passLotLocal(s);
+    s = { ...s, money: [1, 20], timerSec: 0 };
+    s = play(s, "device", { type: "next" });
+    expect(s.lot.sp).toBe(2);
+    expect(s.lot.sealed).toEqual({ 0: 0 });
+    expect(viewFor(s, "device").lot.nextSealer).toBe(1);
+    s = play(s, "device", { type: "seal", voter: 1, amount: 2 });
+    expect(s.lot.res).toBe(1);
+    expect(s.money).toEqual([1, 18]);
+  });
+
+  it("preserves a saved manual budget when start omits budget fields", () => {
+    let s = play(setup(["host"]), "host", { type: "settings", budget: 17 });
+    s = play(s, "host", { type: "start", mode: "local", names: ["A", "B"], rpp: 4, seed: 1 });
+    expect(s.budget).toBe(17);
+    expect(s.budgetAuto).toBe(false);
+    expect(s.money).toEqual([17, 17]);
+  });
+
+  it("manual toggle alone freezes the current amount and auto restores the default", () => {
+    let s = play(setup(["host"]), "host", { type: "settings", rpp: 2 });
+    s = play(s, "host", { type: "settings", budgetAuto: false });
+    s = play(s, "host", { type: "settings", rpp: 4 });
+    expect(s.budget).toBe(14);
+    expect(s.budgetAuto).toBe(false);
+    s = play(s, "host", { type: "settings", budgetAuto: true });
+    expect(s.budget).toBe(26);
+  });
+
+  it("rejects malformed budget flags and explicit nulls at start and settings", () => {
+    const s = setup(["host"]);
+    const start = { type: "start", mode: "local", names: ["A", "B"], rpp: 3, seed: 1 };
+    for (const bad of [{ budgetAuto: "false" }, { budgetAuto: null }, { budget: null }]) {
+      rejected(s, "host", { ...start, ...bad });
+      rejected(s, "host", { type: "settings", ...bad });
+    }
   });
 });

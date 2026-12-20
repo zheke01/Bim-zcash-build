@@ -765,3 +765,17 @@ describe("turn identity", () => {
     again.ws.close();
   });
 });
+
+describe("retired timed rooms", () => {
+  it("retires an older protocol alarm without rearming its expired turn or mutating storage", async () => {
+    const room = uniq("retired-timed");
+    const game = { status: "playing", seats: ["legacy"], state: { phase: "auction" },
+      result: null, protocol: 2, lastActivity: Date.now() - 5000, turnEndsAt: Date.now() - 1000 };
+    await seedRoom(room, game);
+    await fireAlarmNow(room);
+    await scheduler.wait(700);
+    const after = await readRoom(room);
+    expect(after.game).toEqual(game);
+    expect(after.alarm).toBe(game.lastActivity + 24 * 60 * 60 * 1000);
+  });
+});

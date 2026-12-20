@@ -268,8 +268,8 @@ export function validateAction(state, playerId, action) {
     case "settings": {
       if (s.phase !== "lobby") return no("игра уже началась");
       if (playerId !== s.host) return no("настройки меняет ведущий");
-      if (a.budget != null && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
-      if (a.budgetAuto != null && typeof a.budgetAuto !== "boolean") return no("неизвестный режим бюджета");
+      if (a.budget !== undefined && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
+      if (a.budgetAuto !== undefined && typeof a.budgetAuto !== "boolean") return no("неизвестный режим бюджета");
       if (a.rpp != null && !ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
       if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       return ok();
@@ -279,8 +279,8 @@ export function validateAction(state, playerId, action) {
       if (s.phase !== "lobby") return no("игра уже началась");
       if (playerId !== s.host) return no("игру начинает ведущий");
       if (a.mode !== "local" && a.mode !== "online") return no("неизвестный режим");
-      if (a.budget != null && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
-      if (a.budgetAuto === false && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
+      if (a.budget !== undefined && !validBudget(a.budget)) return no("бюджет: целое от 10 до 30");
+      if (a.budgetAuto !== undefined && typeof a.budgetAuto !== "boolean") return no("неизвестный режим бюджета");
       if (!ROUNDS.includes(a.rpp)) return no("раундов на игрока: 2, 3 или 4");
       if (a.timerSec != null && !TIMERS.includes(a.timerSec)) return no("таймер: 0, 10, 15, 20 или 30 секунд");
       if (!Number.isInteger(a.seed) || a.seed < 0) return no("нужна затравка");
@@ -438,10 +438,10 @@ function startLot(s) {
     tie: false,
   };
 
-  // Без денег ставить нечего — такие игроки сразу «поставили 0».
+  // Не хватает на вход — автоматически ставим 0, даже без таймера.
   if (secret) {
     s.ids.forEach((_, i) => {
-      if (s.money[i] === 0) {
+      if (s.money[i] < price) {
         s.lot.sealed[i] = 0;
         s.lot.order.push(i);
       }
@@ -574,7 +574,7 @@ function resolveSecret(s, rng) {
   lot.bid = max;
   lot.lead = winner;
   lot.res = winner;
-  lot.tie = false;
+  lot.tie = top.length > 1;
   grantLot(s, winner, lot, rng);
 }
 
@@ -635,9 +635,9 @@ export function applyAction(state, playerId, action) {
       if (a.timerSec != null) s.timerSec = a.timerSec;
       // Авто следует за числом раундов; ручная сумма не перезаписывается.
       if (a.budgetAuto === true) s.budgetAuto = true;
-      else if (a.budget != null) {
+      else if (a.budgetAuto === false || a.budget !== undefined) {
         s.budgetAuto = false;
-        s.budget = a.budget;
+        if (a.budget !== undefined) s.budget = a.budget;
       }
       if (s.budgetAuto) s.budget = budgetDefault(s.rpp);
       return s;
@@ -646,10 +646,10 @@ export function applyAction(state, playerId, action) {
     case "start": {
       s.seed = a.seed >>> 0;
       s.rpp = a.rpp;
-      // Авто только по явному флагу или когда сумма не передана вовсе;
-      // присланная сумма считается ручной настройкой.
-      s.budgetAuto = a.budgetAuto === true || a.budget == null;
-      s.budget = s.budgetAuto ? budgetDefault(a.rpp) : a.budget;
+      // Missing fields preserve an existing lobby choice; an explicitly
+      // supplied budget without a flag is a manual override.
+      s.budgetAuto = a.budgetAuto ?? (a.budget !== undefined ? false : s.budgetAuto);
+      s.budget = s.budgetAuto ? budgetDefault(a.rpp) : (a.budget ?? s.budget);
       s.timerSec = TIMERS.includes(a.timerSec) ? a.timerSec : (s.timerSec ?? DEFAULT_TIMER);
       if (a.mode === "local") {
         const names = a.names.slice(0, 6).map(cleanName);
@@ -815,6 +815,7 @@ export function viewFor(state, playerId) {
     },
     counts: result ? result.counts : null,
     winners: result ? result.winners : null,
+    cashTiebreak: result ? result.cashTiebreak : false,
     spent: revealed ? s.names.map((_, i) => s.budget - s.money[i]) : null,
   };
 }

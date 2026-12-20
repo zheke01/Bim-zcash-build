@@ -203,10 +203,10 @@ export class Room extends DurableObject<Env> {
 
   /** One slot, two deadlines: schedule the earliest and avoid write churn. */
   private async scheduleAlarm(game: Game, idleAt: number): Promise<void> {
-    const candidate = nextAlarmAt({ turnEndsAt: game.turnEndsAt ?? null, idleAt });
+    const candidate = nextAlarmAt({ turnEndsAt: isLegacyRoom(game) ? null : game.turnEndsAt ?? null, idleAt });
     if (candidate === null) return;
     const current = await this.ctx.storage.getAlarm();
-    const exactTurn = candidate === game.turnEndsAt;
+    const exactTurn = !isLegacyRoom(game) && candidate === game.turnEndsAt;
     if (shouldReschedule(current, candidate, exactTurn ? 0 : undefined)) {
       await this.ctx.storage.setAlarm(candidate);
     }
