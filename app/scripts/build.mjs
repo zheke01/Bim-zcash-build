@@ -99,6 +99,7 @@ if (!html.includes('src="/client.js"')) {
 
 const stamped = html
   .replace('src="/client.js"', `src="/client.js?v=${entry}"`)
+  .replaceAll(/(src|href)="(\/art\/[^"]+\.webp)"/g, (_, attr, path) => `${attr}="${path}?v=${entry}"`)
   .replace("</head>", `<meta name="build" content="${entry}"></head>`);
 
 await writeFile(indexPath, stamped);

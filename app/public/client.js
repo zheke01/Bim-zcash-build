@@ -46,6 +46,29 @@ const autoBudget = (rpp) => BUDGET_BY_RPP[rpp] ?? 20;
 
 // ── ёлки и украшения (SVG) ───────────────────────────────────────────────
 
+// Original Build-a-Tree artwork: fixed local paths, no user-controlled URLs.
+const ART = {
+  lights: { warm: "lights", multi: "lmulti" },
+  orn: { red: "balls", gold: "ogold", candy: "ocandy", bows: "obows" },
+  tinsel: { gtin: "tgold", beads: "tbeads", rain: "train" },
+  top: { star: "star", angel: "tangel", bow: "tbow", sock: "tsock" },
+  gifts: { cat: "gcat", mand: "gmand", pile: "gpile", train: "gtrain", snowman: "gsnowman" },
+};
+// Bounding boxes in original 480 × 531 art coordinates.
+const CROP = {
+  star: [198,16,89,84], tangel: [176,0,127,150], tbow: [177,36,126,117], tsock: [201,0,82,125],
+  gcat: [170,376,203,131], gmand: [6,365,223,150], gpile: [11,348,458,181],
+  gtrain: [11,342,460,182], gsnowman: [0,277,480,254], box: [71,198,335,306],
+};
+const artHref = (name) => `/art/${name}.webp?v=${encodeURIComponent(document.querySelector('meta[name="build"]')?.content || "dev")}`;
+const rawArt = (name) => `<image href="${artHref(name)}" x="0" y="0" width="480" height="531" preserveAspectRatio="xMidYMid meet"/>`;
+const layerArt = (name, tid = "reg") => {
+  const scale = tid === "fluffy" ? 1.13 : 1;
+  return `<g transform="translate(100 0) scale(${scale} 1) translate(-100 0)"><image href="${artHref(name)}" x="0" y="10" width="200" height="221.25" preserveAspectRatio="xMidYMid meet"/></g>`;
+};
+const croppedArt = (name, x, y, width, height) =>
+  `<svg x="${x}" y="${y}" width="${width}" height="${height}" viewBox="${CROP[name].join(" ")}" preserveAspectRatio="xMidYMid meet">${rawArt(name)}</svg>`;
+
 const TREES = {
   bald: { c: "#7a9a55", w: 0.55, l: 3, s: "#5d7a3e" },
   reg: { c: "#2e8b46", w: 0.85, l: 3, s: "#1f6b33" },
@@ -59,26 +82,7 @@ function hw(y, t) {
 }
 
 function treeSvg(tid) {
-  const t = TREES[tid];
-  let g = "";
-  for (let i = 0; i < t.l; i++) {
-    const y0 = TOP + (i * (BOT - TOP)) / (t.l + 0.6);
-    const y1 = TOP + ((i + 1.6) * (BOT - TOP)) / (t.l + 0.6);
-    const h = hw(Math.min(y1, BOT), t) * 1.05;
-    const pts = [];
-    const n = tid === "fluffy" ? 9 : tid === "bald" ? 3 : 6;
-    for (let j = 0; j <= n; j++) {
-      const x = CX - h + (2 * h * j) / n;
-      pts.push(`${x},${y1 - (j % 2 ? 0 : 6)}`);
-    }
-    g += `<polygon points="${CX},${y0} ${pts.join(" ")}" fill="${t.c}" stroke="${t.s}" stroke-width="2" stroke-linejoin="round"/>`;
-  }
-  if (tid === "white") {
-    g += [60, 100, 140, 180]
-      .map((y, i) => `<ellipse cx="${CX + (i % 2 ? 10 : -12)}" cy="${y}" rx="${hw(y, t) * 0.4}" ry="3" fill="#fff"/>`)
-      .join("");
-  }
-  return `<rect x="92" y="${BOT - 4}" width="16" height="22" rx="2" fill="#7b4a2a"/>` + g;
+  return layerArt("tree", tid);
 }
 
 function spots(tid, rows, per, shrink) {
@@ -95,6 +99,7 @@ function spots(tid, rows, per, shrink) {
 }
 
 function lightsSvg(id, tid) {
+  if (ART.lights[id]) return layerArt(ART.lights[id], tid);
   const pal = {
     one: ["#ffd54a"],
     warm: ["#ffd27a", "#ffbf47"],
@@ -115,6 +120,7 @@ function lightsSvg(id, tid) {
 }
 
 function ornSvg(id, tid) {
+  if (ART.orn[id]) return layerArt(ART.orn[id], tid);
   const p = spots(tid, [92, 122, 152, 182], 5, 0.7);
   return p
     .map(([x, y], i) => {
@@ -130,6 +136,7 @@ function ornSvg(id, tid) {
 }
 
 function tinselSvg(id, tid) {
+  if (ART.tinsel[id]) return layerArt(ART.tinsel[id], tid);
   const t = TREES[tid || "reg"];
   let s = "";
   [70, 100, 130, 160, 190].forEach((y, i) => {
@@ -149,6 +156,7 @@ function tinselSvg(id, tid) {
 }
 
 function topSvg(id) {
+  if (ART.top[id]) return croppedArt(ART.top[id], 76, 5, 48, 54);
   if (id === "star") return `<polygon points="100,16 106,32 123,32 109,42 114,58 100,48 86,58 91,42 77,32 94,32" fill="#f6c445" stroke="#c9961a" stroke-width="1.5" style="filter:drop-shadow(0 0 6px #f6c44599)"/>`;
   if (id === "angel") return `<circle cx="100" cy="20" r="5" fill="#ffe0c2"/><ellipse cx="100" cy="12" rx="6" ry="2" fill="none" stroke="#f6c445" stroke-width="1.5"/><path d="M94,26 L106,26 L112,46 L88,46Z" fill="#fff"/><path d="M94,30 Q80,22 82,40 Q90,36 94,34Z M106,30 Q120,22 118,40 Q110,36 106,34Z" fill="#e8f1ff" stroke="#c7d6ee"/>`;
   if (id === "bow") return `<path d="M100,36 Q84,22 86,40 Z M100,36 Q116,22 114,40 Z" fill="#d7263d" stroke="#9e1427"/><circle cx="100" cy="36" r="3.5" fill="#9e1427"/><path d="M98,38 l-6,14 M102,38 l6,14" stroke="#d7263d" stroke-width="3"/>`;
@@ -161,6 +169,7 @@ function giftBox(x, w, h, c, r) {
 }
 
 function giftsSvg(id) {
+  if (ART.gifts[id]) return croppedArt(ART.gifts[id], 15, 184, 170, 53);
   if (id === "cat") return `<g transform="translate(130,212)"><ellipse cx="10" cy="14" rx="14" ry="8" fill="#e08a3c"/><circle cx="-2" cy="6" r="7" fill="#e08a3c"/><path d="M-8,2 l2,-8 l4,5Z M2,2 l0,-8 l-5,5Z" fill="#e08a3c"/><circle cx="-4" cy="5" r="1" fill="#222"/><circle cx="0" cy="5" r="1" fill="#222"/><path d="M24,14 q10,-2 6,-12" stroke="#e08a3c" stroke-width="4" fill="none"/></g>`;
   if (id === "mand") {
     return `<ellipse cx="138" cy="228" rx="18" ry="5" fill="#3d6fb0"/>` +
@@ -180,20 +189,8 @@ function giftsSvg(id) {
 }
 
 function snowSvg(tid) {
-  const t = TREES[tid];
-  const L = t.l;
-  let g = "";
-  for (let i = 0; i < L; i++) {
-    const y1 = TOP + ((i + 1.6) * (BOT - TOP)) / (L + 0.6);
-    const y0 = TOP + (i * (BOT - TOP)) / (L + 0.6);
-    const h = hw(Math.min(y1, BOT), t) * 1.05;
-    g += `<path d="M${CX},${y0} L${CX - h * 0.35},${y0 + (y1 - y0) * 0.35} q${h * 0.12},6 ${h * 0.22},0 q${h * 0.13},7 ${h * 0.26},0 q${h * 0.12},6 ${h * 0.22},0 Z" fill="#fff"/>`;
-    g += `<path d="M${CX - h},${y1 - 6} q${h / 2},8 ${h},2 q${h / 2},6 ${h},-2" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>`;
-  }
-  return g;
+  return layerArt("snow2", tid);
 }
-
-const TOP_TIER = { sock: 0, bow: 1, star: 2, angel: 3 };
 
 function bestTop(ids) {
   return [...ids].sort((a, b) => (TOP_TIER[a] ?? 0) - (TOP_TIER[b] ?? 0)).pop();
@@ -240,11 +237,17 @@ function fullTree(pk, fresh) {
   });
   const tops = arr("top");
   if (tops.length) s += wrap("top", topSvg(bestTop(tops)));
-  arr("gifts").forEach((id, i) => {
-    s += `<g transform="translate(${i * 9},0)">${giftsSvg(id)}</g>`;
+  // Each gift gets its own bounded cell; multiple wide layers never obscure
+  // one another or spill outside the tree card.
+  const gifts = arr("gifts");
+  const width = 184 / Math.max(1, gifts.length);
+  gifts.forEach((id, i) => {
+    const x = 8 + i * width;
+    if (ART.gifts[id]) s += croppedArt(ART.gifts[id], x, 187, width, 50);
+    else s += `<svg x="${x}" y="187" width="${width}" height="50" viewBox="20 196 170 40">${giftsSvg(id)}</svg>`;
   });
-  tops.forEach((id, i) => {
-    if (i > 0) s += `<g transform="translate(${24 + i * 22},206) scale(0.2)">${topSvg(id)}</g>`;
+  tops.filter(id => id !== bestTop(tops)).forEach((id, i) => {
+    s += `<svg x="${8 + i * 22}" y="162" width="20" height="28" viewBox="70 0 60 65">${topSvg(id)}</svg>`;
   });
   for (const id of arr("lame")) {
     if (id === "sock") s += sockSvg();
@@ -257,11 +260,9 @@ function fullTree(pk, fresh) {
 function icon(k, id) {
   if (k === "fluff") return `<svg viewBox="0 0 200 240">${treeSvg("fluffy")}</svg>`;
   if (k === "snow") return `<svg viewBox="0 0 200 240">${treeSvg("reg") + snowSvg("reg")}</svg>`;
-  if (k === "mystery") {
-    return `<svg viewBox="0 0 200 240"><rect x="40" y="90" width="120" height="110" rx="8" fill="#7b3fd6"/><rect x="32" y="72" width="136" height="30" rx="6" fill="#9b5ff0"/><rect x="92" y="72" width="16" height="128" fill="#f6c445"/><path d="M100,72 q-30,-34 -40,-6 q10,10 40,6 q30,4 40,-6 q-10,-28 -40,6" fill="#f6c445"/><text x="100" y="172" text-anchor="middle" font-size="64" font-weight="800" fill="#fff" font-family="Rubik,sans-serif">?</text></svg>`;
-  }
+  if (k === "mystery") return `<svg viewBox="0 0 200 240">${croppedArt("box", 15, 15, 170, 210)}</svg>`;
   if (k === "top") return `<svg viewBox="70 6 60 56">${topSvg(id)}</svg>`;
-  if (k === "gifts") return `<svg viewBox="20 196 170 40">${giftsSvg(id)}</svg>`;
+  if (k === "gifts") return ART.gifts[id] ? `<svg viewBox="0 0 200 140">${croppedArt(ART.gifts[id], 4, 4, 192, 132)}</svg>` : `<svg viewBox="20 196 170 40">${giftsSvg(id)}</svg>`;
   const f = { lights: lightsSvg, orn: ornSvg, tinsel: tinselSvg }[k];
   return `<svg viewBox="0 0 200 240"><g opacity=".35">${treeSvg("reg")}</g>${f ? f(id, "reg") : ""}</svg>`;
 }
