@@ -85,7 +85,7 @@ describe("routing", () => {
   });
 
   it("accepts exactly the new and legacy room shapes", async () => {
-    for (const name of ["abcdefgh", "abcd", "labcd"]) {
+    for (const name of ["abcdefgh", "labcdefgh", "abcd", "labcd"]) {
       const res = await SELF.fetch(`https://game.test/ws/${name}`, { headers: { Upgrade: "websocket" } });
       expect(res.status, name).toBe(101);
       res.webSocket?.accept();
@@ -94,7 +94,7 @@ describe("routing", () => {
   });
 
   it("rejects every name outside those exact shapes", async () => {
-    for (const name of ["abc", "abcdefg", "abcdefghi", "labcdefgh", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1x"]) {
+    for (const name of ["abc", "abcdefg", "abcdefghi", "xabcdefghi", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1x"]) {
       const res = await SELF.fetch(`https://game.test/ws/${name}`, { headers: { Upgrade: "websocket" } });
       expect(res.status, name).toBe(400);
     }

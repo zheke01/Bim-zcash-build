@@ -389,7 +389,7 @@ function startLocal() {
     sessionStorage.setItem("elka:launch", JSON.stringify({ names, budget, rpp, seed }));
   } catch { /* ignore */ }
   landingError("");
-  location.href = `/?room=${newRoomCode()}&local=1`;
+  location.href = `/?room=${newRoomCode(true)}&local=1`;
 }
 
 function createRoom() {
@@ -417,8 +417,6 @@ function joinRoom() {
 function onState(msg) {
   lastMsg = msg;
   view = msg.view;
-  // Сборка догнала сервер — снимаем защиту от повторного reload.
-  try { sessionStorage.removeItem("elka:reloaded"); } catch { /* ignore */ }
 
   if (!view) {
     setScreen(LOCAL || ROOM !== "" ? "lobby" : "landing");
@@ -878,9 +876,10 @@ if (BUILD) {
       const res = await fetch("/version.json", { cache: "no-store" });
       if (!res.ok) return;
       const { v } = await res.json();
-      if (!v || v === BUILD) return;
-      if (sessionStorage.getItem("elka:reloaded") === v) return;
-      sessionStorage.setItem("elka:reloaded", v);
+      if (typeof v !== "string" || !/^[a-f0-9]{12}$/.test(v) || v === BUILD) return;
+      const reloadKey = "elka:reloaded:" + v;
+      if (sessionStorage.getItem(reloadKey)) return;
+      sessionStorage.setItem(reloadKey, "1");
       location.reload();
     } catch {
       /* офлайн или нет version.json — остаёмся на текущей сборке */

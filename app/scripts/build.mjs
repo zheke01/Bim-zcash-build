@@ -81,17 +81,18 @@ async function listFiles(dir, prefix = "") {
   return out;
 }
 
-const entry = sha(await readFile(resolve(clientDir, "client.js")));
-
 // Manifest of every other ship-able asset (artwork lands here in a later PR).
 const assets = {};
-for (const rel of await listFiles(clientDir)) {
+for (const rel of (await listFiles(clientDir)).sort()) {
   if (rel === "index.html" || rel === "version.json") continue;
   assets[rel] = sha(await readFile(resolve(clientDir, rel)));
 }
 
 const indexPath = resolve(clientDir, "index.html");
 const html = await readFile(indexPath, "utf8");
+// Include the unstamped HTML to avoid a self-referential hash. Any asset or
+// HTML change advances the release version, not just changes to client.js.
+const entry = sha(JSON.stringify({ html: sha(html), assets }));
 if (!html.includes('src="/client.js"')) {
   throw new Error('index.html no longer has src="/client.js"; the version stamp cannot be applied');
 }

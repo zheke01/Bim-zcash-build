@@ -6,4 +6,4 @@ export const NEW_RE: RegExp;
 export const LEGACY_RE: RegExp;
 
 export function isRoomCode(value: unknown): boolean;
-export function newRoomCode(): string;
+export function newRoomCode(local?: boolean): string;

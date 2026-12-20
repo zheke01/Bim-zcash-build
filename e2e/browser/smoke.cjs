@@ -39,6 +39,19 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(await guest.locator('#again').isVisible(),false);
     await host.locator('#again').click();await host.locator('#lobby').waitFor();
     console.log('PASS voting/results and host-only reset');
+    // A cached page may get state frames before or after the version response.
+    // Simulate a persistent stale HTML shell: it must reload once, never loop.
+    const stale = await b.newContext();
+    const cached = await stale.newPage();
+    let navigations=0;
+    await cached.route("**/version.json", route=>route.fulfill({json:{v:"deadbeefcafe"}}));
+    cached.on("framenavigated", frame=>{ if(frame===cached.mainFrame()) navigations++; });
+    await cached.goto(base);
+    await cached.waitForFunction(()=>sessionStorage.getItem("elka:reloaded:deadbeefcafe")==="1");
+    await cached.waitForTimeout(1500);
+    assert.equal(navigations,2,"stale shell reloads exactly once");
+    await stale.close();
+    console.log("PASS stale build reload is bounded");
     assert.deepEqual(errors,[]); console.log('PASS no uncaught browser errors');
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

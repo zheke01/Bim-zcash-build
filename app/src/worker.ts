@@ -11,6 +11,7 @@
 
 import type { Env } from "./env";
 import { Room } from "./room";
+import { isRoomCode } from "../public/room-code.js";
 
 export { Room };
 
@@ -22,16 +23,14 @@ const WS_PREFIX = "/ws";
  * Object name, and an unbounded or exotic value would let anyone mint unlimited
  * rooms with unreadable ids.
  *
- * Two exact formats are accepted, nothing else:
+ * The shared validator accepts four exact formats:
  *   new    8 lowercase characters, first a letter   ^[a-z][a-z0-9]{7}$
+ *   new local 9 characters with the l prefix
  *   legacy 4 characters, or 5 with the old local "l" prefix
  *
  * The legacy shapes exist only while old clients are still cached; they are
  * removed 30 days after the cutover (see docs/RELEASE-CHECKLIST.md).
  */
-const NEW_ROOM_RE = /^[a-z][a-z0-9]{7}$/;
-const LEGACY_ROOM_RE = /^(?:[a-z0-9]{4}|l[a-z0-9]{4})$/;
-const isValidRoom = (name: string): boolean => NEW_ROOM_RE.test(name) || LEGACY_ROOM_RE.test(name);
 const DEFAULT_ROOM = "main";
 
 export default {
@@ -51,7 +50,7 @@ export default {
       // Trailing-slash and bare `/ws` both mean the default room, matching the
       // previous engine's shard naming.
       const room = raw === "" ? DEFAULT_ROOM : raw;
-      if (!isValidRoom(room)) {
+      if (!isRoomCode(room)) {
         return new Response("invalid room name", { status: 400 });
       }
       // One DO instance per room name. Same name anywhere in the world = same

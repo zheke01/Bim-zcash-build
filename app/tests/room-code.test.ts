@@ -7,7 +7,7 @@
  * route and the client form share this one implementation.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { CODE_ALPHABET, CODE_LENGTH, isRoomCode, LEGACY_RE, NEW_RE, newRoomCode } from "../public/room-code.js";
 
@@ -40,10 +40,20 @@ describe("newRoomCode", () => {
     expect([...seen].sort().join("")).toBe([...CODE_ALPHABET].sort().join(""));
   });
 
-  it("does not collide across a realistic session volume", () => {
-    const seen = new Set<string>();
-    for (let i = 0; i < 20_000; i++) seen.add(newRoomCode());
-    expect(seen.size).toBe(20_000);
+  it("rejects bytes outside the uniform range and keeps local codes separate", () => {
+    const random = vi.spyOn(crypto, "getRandomValues").mockImplementation((buf) => {
+      const bytes = buf as Uint8Array;
+      bytes.fill(255);
+      bytes.set([253, 254, 255, 0, 1, 2, 3, 4, 5, 6, 7]);
+      return buf;
+    });
+    try {
+      expect(newRoomCode()).toBe("abcdefgh");
+      expect(newRoomCode(true)).toBe("labcdefgh");
+      expect(isRoomCode(newRoomCode(true))).toBe(true);
+    } finally {
+      random.mockRestore();
+    }
   });
 
   it("does not touch Math.random", () => {
@@ -57,6 +67,7 @@ describe("isRoomCode", () => {
   it("accepts the new 8-character format", () => {
     expect(isRoomCode("abcdefgh")).toBe(true);
     expect(isRoomCode("z9y8x7w6")).toBe(true);
+    expect(isRoomCode("labcdefgh")).toBe(true);
   });
 
   it("accepts both legacy shapes while the deprecation window is open", () => {
@@ -65,7 +76,7 @@ describe("isRoomCode", () => {
   });
 
   it("rejects everything else", () => {
-    for (const bad of ["", "abc", "abcdefg", "abcdefghi", "labcdefgh", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1 "]) {
+    for (const bad of ["", "abc", "abcdefg", "abcdefghi", "xabcdefghi", "ABCDEFGH", "abc-defgh", "abcdef_h", "abcdefg1 "]) {
       expect(isRoomCode(bad), bad).toBe(false);
     }
     expect(isRoomCode(null)).toBe(false);
