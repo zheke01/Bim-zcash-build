@@ -1,0 +1,229 @@
+/**
+ * Комната через настоящие WebSocket'ы в workerd.
+ *
+ * Проверяем ровно то, что игра получает от платформы: маршрутизацию, посадку
+ * игроков, запрет действий до join и запрет действий не в свою очередь.
+ * Правила аукциона живут в logic.test.ts.
+ */
+
+import { SELF } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+
+/** Open a socket to a room and collect frames as they arrive. */
+async function open(room = "main") {
+  const res = await SELF.fetch(`https://game.test/ws/${room}`, {
+    headers: { Upgrade: "websocket" },
+  });
+  expect(res.status).toBe(101);
+  const ws = res.webSocket;
+  if (!ws) throw new Error("no webSocket on the upgrade response");
+  ws.accept();
+
+  const frames: unknown[] = [];
+  ws.addEventListener("message", (event: MessageEvent) => {
+    const data = typeof event.data === "string" ? event.data : "";
+    if (data === "__pong") return;
+    try {
+      frames.push(JSON.parse(data));
+    } catch {
+      frames.push(data);
+    }
+  });
+
+  const next = async (pred: (f: any) => boolean, label: string) => {
+    for (let i = 0; i < 100; i++) {
+      const hit = frames.find(pred);
+      if (hit) return hit as any;
+      await scheduler.wait(10);
+    }
+    throw new Error(`timed out waiting for ${label}; got ${JSON.stringify(frames)}`);
+  };
+
+  return {
+    ws,
+    frames,
+    next,
+    send: (msg: unknown) => ws.send(JSON.stringify(msg)),
+    state: () => next((f) => f?.type === "state", "a state frame"),
+    error: () => next((f) => f?.type === "error", "an error frame"),
+  };
+}
+
+function token() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), b => b.toString(16).padStart(2, "0")).join("");
+}
+async function join(socket: Awaited<ReturnType<typeof open>>, credential = token()) {
+  socket.send({ type: "join", token: credential });
+  return await socket.state();
+}
+let seq = 0;
+function uniq(label: string): string {
+  seq += 1;
+  return `${label}-${seq}-${crypto.randomUUID().slice(0, 6)}`;
+}
+
+describe("routing", () => {
+  it("rejects a non-upgrade request to /ws instead of waking a room", async () => {
+    const res = await SELF.fetch("https://game.test/ws");
+    expect(res.status).toBe(426);
+  });
+
+  it("rejects a room name that isn't a short safe label", async () => {
+    const res = await SELF.fetch("https://game.test/ws/../../etc/passwd", {
+      headers: { Upgrade: "websocket" },
+    });
+    expect(res.status).not.toBe(101);
+  });
+
+  it("404s a non-asset, non-ws path for a non-HTML request", async () => {
+    const res = await SELF.fetch("https://game.test/api/nope");
+    expect(res.status).toBe(404);
+  });
+});
+
+describe("комната", () => {
+  it("сажает игрока и отдаёт ему лобби", async () => {
+    const room = uniq("lobby");
+    const a = await open(room);
+    const credential = token();
+    const first = await join(a, credential);
+
+    expect(first.status).toBe("playing");
+    expect(first.seats).toEqual([first.you]);
+    expect(first.you).not.toBe(credential);
+    expect(JSON.stringify(first)).not.toContain(credential);
+    expect(first.meta.game).toContain("ёлку");
+    expect(first.view.phase).toBe("lobby");
+    expect(first.view.host).toBe(first.you);
+
+    a.ws.close();
+  });
+
+  it("не даёт действовать до join", async () => {
+    const a = await open(uniq("no-join"));
+    a.send({ type: "action", action: { type: "bid", inc: 1 } });
+    expect((await a.error()).error).toBe("join first");
+    a.ws.close();
+  });
+
+  it("запрещает ход не в свою очередь", async () => {
+    const room = uniq("turns");
+    const a = await open(room);
+    const b = await open(room);
+    const alice = await join(a);
+    await join(b);
+    a.send({ type: "action", action: { type: "register", name: "Алиса" } });
+    b.send({ type: "action", action: { type: "register", name: "Боб" } });
+    await a.next(f => f?.view?.entries?.length === 2, "registered players");
+
+    a.send({ type: "action", action: { type: "start", mode: "online", budget: 20, rpp: 2, seed: 7 } });
+    const playing = await a.next((f) => f?.type === "state" && f.view?.phase === "auction", "auction");
+    const turnId = playing.view.ids[playing.view.lot.turn];
+    const other = turnId === alice.you ? b : a;
+
+    other.send({ type: "action", action: { type: "bid", inc: 1 } });
+    expect((await other.error()).error).toContain("не твой ход");
+
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("седьмой участник становится зрителем", async () => {
+    const room = uniq("spectators");
+    const sockets = [];
+    for (let i = 0; i < 7; i++) {
+      const s = await open(room);
+      await join(s);
+      sockets.push(s);
+    }
+    const last = sockets[6]!;
+    const frame = await last.state();
+    expect(frame.seats.length).toBe(6);
+    expect(frame.view.self).toBe(-1);
+
+    last.send({ type: "action", action: { type: "register", name: "Лишний" } });
+    expect((await last.error()).error).toContain("spectators");
+
+    for (const s of sockets) s.ws.close();
+  });
+});
+
+describe("security", () => {
+  it("rejects cross-origin browser upgrades", async () => {
+    const res = await SELF.fetch("https://game.test/ws/security", {
+      headers: { Upgrade: "websocket", Origin: "https://other.test" },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("cannot impersonate a player using the public ID and reconnects with the private credential", async () => {
+    const room = uniq("credentials");
+    const a = await open(room);
+    const credential = token();
+    const first = await join(a, credential);
+    const b = await open(room);
+    b.send({ type: "join", playerId: first.you });
+    expect((await b.error()).error).toBe("invalid join credential");
+    // Even using the public digest (without its marker) as a credential
+    // yields a different identity instead of reclaiming the host.
+    const guest = await join(b, first.you.slice(1));
+    expect(guest.you).not.toBe(first.you);
+    expect(guest.view.youAreHost).toBe(false);
+    a.ws.close();
+    const reconnect = await open(room);
+    const again = await join(reconnect, credential);
+    expect(again.you).toBe(first.you);
+    expect(again.view.youAreHost).toBe(true);
+    expect(again.seats.length).toBe(2);
+    reconnect.ws.close();
+    b.ws.close();
+  });
+
+  it("prevents a connected socket from switching identities", async () => {
+    const room = uniq("identity");
+    const a = await open(room);
+    const b = await open(room);
+    const credential = token();
+    await join(a, credential);
+    await join(b);
+    b.send({ type: "join", token: credential });
+    expect((await b.error()).error).toBe("cannot change identity");
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("only lets the host reset after the game finishes", async () => {
+    const room = uniq("reset");
+    const a = await open(room);
+    const b = await open(room);
+    await join(a);
+    await join(b);
+    b.send({ type: "reset" });
+    expect((await b.error()).error).toBe("only the host can reset");
+    a.send({ type: "reset" });
+    expect((await a.error()).error).toBe("game must be finished before reset");
+    a.ws.close();
+    b.ws.close();
+  });
+
+  it("limits the number of sockets in a room", async () => {
+    const room = uniq("capacity");
+    const sockets = [];
+    try {
+      for (let i = 0; i < 24; i++) sockets.push(await open(room));
+      const res = await SELF.fetch(`https://game.test/ws/${room}`, {
+        headers: { Upgrade: "websocket" },
+      });
+      expect(res.status).toBe(429);
+    } finally {
+      for (const s of sockets) s.ws.close();
+    }
+  });
+
+  it("closes a socket that floods application messages", async () => {
+    const a = await open(uniq("rate"));
+    const closed = new Promise<number>(resolve => a.ws.addEventListener("close", event => resolve(event.code)));
+    for (let i = 0; i < 81; i++) a.send({ type: "invalid" });
+    expect(await closed).toBe(1008);
+  });
+});
