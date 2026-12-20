@@ -84,8 +84,7 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(await host.locator('#boards .hid').count(),0);
     assert.equal(await host.locator('button[data-v="0"]').isEnabled(),false);
     assert.equal(await guest.locator('button[data-v="1"]').isEnabled(),false);
-    // Re-registration after reset can reverse the player display order.
-    await host.locator('button[data-v]:enabled').click();await guest.locator('button[data-v]:enabled').click();
+    await host.locator('button[data-v="1"]').click();await guest.locator('button[data-v="0"]').click();
     await host.locator('#final.show').waitFor();await guest.locator('#final.show').waitFor();
     assert.equal(await guest.locator('#again').isVisible(),false);
     await host.locator('#again').click();await host.locator('#lobby').waitFor();
@@ -117,8 +116,9 @@ const base = 'http://127.0.0.1:8787';
     await host.locator('#htimer').selectOption('0'); await host.locator('#lstart').click();
     await host.locator('#game').waitFor(); await guest.locator('#game').waitFor();
     await host.locator('#endg').click();await host.locator('#endg').click();
-    await host.locator('button[data-v="1"]').click();await guest.locator('button[data-v="0"]').click();
-    await host.locator('#final.show').waitFor();
+    // Reset re-registration can reverse the player display order.
+    await host.locator('button[data-v]:enabled').click();await guest.locator('button[data-v]:enabled').click();
+    await host.locator('#final.show').waitFor(); await guest.locator('#final.show').waitFor();
     await host.locator('#gpayment [data-pay="report"]').waitFor();
     assert.equal(await host.locator('#gpayment .payuri').inputValue(),'zcash:'+B+'?amount=0.0095');
     assert.equal(await guest.locator('#gpayment .payuri').count(),0);
