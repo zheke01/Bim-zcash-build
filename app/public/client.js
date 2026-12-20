@@ -264,6 +264,7 @@ const PONG = "__pong";
 
 let socket = null;
 let retry = 0;
+let retiredRoom = false;
 let view = null;
 let lastMsg = null;
 const flags = { start: false, register: false, settings: false, nextLot: -1, ended: false };
@@ -283,6 +284,7 @@ function setConn(open) {
 }
 
 function connect() {
+  if (retiredRoom) return;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   socket = new WebSocket(`${proto}//${location.host}/ws/${encodeURIComponent(ROOM)}`);
 
@@ -309,6 +311,7 @@ function connect() {
 
   socket.addEventListener("close", () => {
     setConn(false);
+    if (retiredRoom) return;
     retry = Math.min(retry + 1, 6);
     const wait = 500 * 2 ** (retry - 1);
     setTimeout(connect, wait);
@@ -317,8 +320,29 @@ function connect() {
 
 let errorTimer = null;
 function flashError(text) {
-  const el = $("ostatus");
-  if (!el || !text) return;
+  if (!text) return;
+  const el = $("game").hidden ? $("lwait") : $("ostatus");
+  if (!el) return;
+
+  // Комната из прошлой версии: её места заняты идентичностями, которые больше
+  // не предъявить. Это не ошибка игрока — предлагаем сразу начать новую.
+  if (/older version/i.test(text)) {
+    retiredRoom = true;
+    socket?.close();
+    setScreen("lobby");
+    const notice = $("lwait");
+    clearTimeout(errorTimer);
+    notice.classList.add("bad");
+    notice.textContent = "Эта комната создана в старой версии игры и больше не откроется. ";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.id = "newroom";
+    btn.textContent = "Новая комната";
+    btn.style.cssText = "margin-left:6px;padding:4px 12px;border-radius:10px;background:var(--gold);color:#3a2a00;font-weight:700";
+    notice.appendChild(btn);
+    return;
+  }
+
   el.textContent = text;
   el.classList.add("bad");
   clearTimeout(errorTimer);
@@ -744,6 +768,7 @@ document.addEventListener("click", (event) => {
   if (target.id === "oCreate") return createRoom();
   if (target.id === "oJoin") return joinRoom();
   if (target.id === "lleave") return (location.href = "/");
+  if (target.id === "newroom") return (location.href = "/");
   if (target.id === "lstart") return act({ type: "start", mode: "online", budget: view.budget, rpp: view.rpp, seed: Math.floor(Math.random() * 2147483647) });
   if (target.id === "nx") return act({ type: "next" });
   if (target.id === "sealGo") return submitSeal();

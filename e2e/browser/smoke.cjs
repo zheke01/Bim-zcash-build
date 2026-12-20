@@ -52,6 +52,22 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(navigations,2,"stale shell reloads exactly once");
     await stale.close();
     console.log("PASS stale build reload is bounded");
+    // Simulate the server rejecting a persisted legacy room in the lobby.
+    const legacy = await b.newContext();
+    const legacyPage = await legacy.newPage();
+    let legacySockets=0;
+    await legacyPage.routeWebSocket("**/ws/abcd", ws=>{
+      legacySockets++;
+      ws.onMessage(()=>ws.send(JSON.stringify({type:"error",error:"room from an older version"})));
+    });
+    await legacyPage.goto(base+"/?room=abcd");
+    await legacyPage.locator("#newroom").waitFor({state:"visible"});
+    await legacyPage.waitForTimeout(800);
+    assert.equal(legacySockets,1,"retired room does not reconnect");
+    await legacyPage.locator("#newroom").click();
+    await legacyPage.waitForURL(base+"/");
+    await legacy.close();
+    console.log("PASS legacy rejection visible in lobby and offers fresh room");
     assert.deepEqual(errors,[]); console.log('PASS no uncaught browser errors');
   } finally { await b.close(); }
 })().catch(e=>{console.error(e);process.exitCode=1});

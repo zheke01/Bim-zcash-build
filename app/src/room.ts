@@ -36,6 +36,15 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./env";
 import * as logic from "./logic.js";
 import { parseClientMessage } from "./protocol";
+import { idleDeadline, nextAlarmAt, shouldExpireIdle, shouldReschedule } from "./alarm";
+
+/**
+ * Protocol generation of the persisted game.
+ *
+ * An occupied room without this marker predates this lifecycle version. Its
+ * state cannot be assumed compatible and is refused until retired.
+ */
+export const PROTOCOL = 2;
 
 /** Server-authoritative room state. Persisted; `view` is derived per player. */
 interface Game {
@@ -47,6 +56,22 @@ interface Game {
   state: unknown;
   /** Whatever `logic.isGameOver()` returned once it ended. */
   result: unknown;
+  /** Protocol generation, written by this build; absent on legacy rooms. */
+  protocol?: number;
+  /** Epoch ms of the last write — the idle TTL is measured from here. */
+  lastActivity?: number;
+  /** Epoch ms when the current turn expires; reserved for the turn timer. */
+  turnEndsAt?: number | null;
+}
+
+/**
+ * Refuse unknown protocol versions and unmarked rooms with persisted content.
+ * Only an unmarked, completely empty waiting record is adoptable.
+ */
+export function isLegacyRoom(game: Game): boolean {
+  if (game.protocol === PROTOCOL) return false;
+  return game.protocol !== undefined || game.status !== "waiting" ||
+    game.seats.length > 0 || game.state !== null || game.result !== null;
 }
 
 /** connId -> playerId. Persisted: the sockets outlive this object's memory. */
@@ -58,8 +83,8 @@ interface Out {
   data: unknown;
 }
 
-/** What a handler may return: messages, or messages plus an alarm request. */
-type Dispatchable = Out[] | { out?: Out[]; wakeIn?: number | null } | void;
+/** All alarm scheduling goes through the room scheduler. */
+type Dispatchable = Out[] | void;
 
 /**
  * A brand-new room state.
@@ -70,7 +95,15 @@ type Dispatchable = Out[] | { out?: Out[]; wakeIn?: number | null } | void;
  * `seats.push()` would leak into every other room that had not saved yet.
  */
 export function freshGame(): Game {
-  return { status: "waiting", seats: [], state: null, result: null };
+  return {
+    status: "waiting",
+    seats: [],
+    state: null,
+    result: null,
+    protocol: PROTOCOL,
+    lastActivity: 0,
+    turnEndsAt: null,
+  };
 }
 
 /**
@@ -147,8 +180,28 @@ export class Room extends DurableObject<Env> {
     return { game: game ?? freshGame(), conns: conns ?? {} };
   }
 
+  /**
+   * Persist the room and keep its single alarm slot honest.
+   *
+   * `lastActivity` moves on every save, so the idle deadline slides with real
+   * use; the scheduler then picks whichever deadline is earlier — the idle one
+   * or the turn timer's, once that lands.
+   */
   private async save(game: Game, conns: Conns): Promise<void> {
+    game.lastActivity = Date.now();
     await this.ctx.storage.put({ game, conns });
+    await this.scheduleAlarm(game, idleDeadline(game.lastActivity));
+  }
+
+  /** One slot, two deadlines: schedule the earliest and avoid write churn. */
+  private async scheduleAlarm(game: Game, idleAt: number): Promise<void> {
+    const candidate = nextAlarmAt({ turnEndsAt: game.turnEndsAt ?? null, idleAt });
+    if (candidate === null) return;
+    const current = await this.ctx.storage.getAlarm();
+    const exactTurn = candidate === game.turnEndsAt;
+    if (shouldReschedule(current, candidate, exactTurn ? 0 : undefined)) {
+      await this.ctx.storage.setAlarm(candidate);
+    }
   }
 
   // ── protocol helpers ───────────────────────────────────────────────────
@@ -236,7 +289,7 @@ export class Room extends DurableObject<Env> {
     const connId = this.connIdOf(ws);
     if (!connId) return;
     const { game, conns } = await this.load();
-    if (conns[connId] === undefined) return;
+    if (isLegacyRoom(game) || game.protocol !== PROTOCOL || conns[connId] === undefined) return;
     delete conns[connId];
     await this.save(game, conns);
     // Tell the remaining players the room got smaller.
@@ -247,13 +300,24 @@ export class Room extends DurableObject<Env> {
     await this.webSocketClose(ws);
   }
 
-  /**
-   * Timer tick, requested by a handler returning `wakeIn`. The turn-based kernel
-   * never schedules one; real-time games (countdowns, tick loops) do.
-   */
+  /** Shared alarm: idle retirement now, turn-expiry dispatch in PR 3. */
   override async alarm(): Promise<void> {
     try {
-      await this.dispatch(await this.onWake());
+      const { game } = await this.load();
+      const now = Date.now();
+      const connected = this.ctx.getWebSockets().length;
+
+      // Only an empty room is ever deleted; a live one just re-arms.
+      if (shouldExpireIdle({ lastActivity: game.lastActivity ?? 0, connected }, now)) {
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return;
+      }
+
+      // The turn-expiry branch (timer PR) runs before this point and moves the
+      // deadline forward; here we only push the idle deadline.
+      const from = connected > 0 ? now : (game.lastActivity ?? now);
+      await this.scheduleAlarm(game, idleDeadline(from));
     } catch (err) {
       console.error("room alarm failed:", err instanceof Error ? err.stack : String(err));
     }
@@ -269,11 +333,25 @@ export class Room extends DurableObject<Env> {
 
     // Hash before loading state: never yield to non-storage I/O mid-mutation.
     const joinId = msg.type === "join" ? await publicPlayerId(msg.token) : null;
-    const { game, conns } = await this.load();
+    let { game, conns } = await this.load();
+
+    // Refuse actions from sockets that survived a deployment as well as joins.
+    // Schedule retirement on first contact, leaving the old record unchanged.
+    if (isLegacyRoom(game)) {
+      if (await this.ctx.storage.getAlarm() === null) {
+        await this.ctx.storage.setAlarm(idleDeadline(Date.now()));
+      }
+      return this.error(connId, "room from an older version");
+    }
 
     // Only knowledge of the secret credential reclaims a seat. A public
     // player ID cannot be used as a credential, and identity is socket-bound.
     if (msg.type === "join" && joinId !== null) {
+      // Adopt a genuinely empty unmarked record atomically; discard stale mappings.
+      if (game.protocol !== PROTOCOL) {
+        game = freshGame();
+        conns = {};
+      }
       if (conns[connId] && conns[connId] !== joinId) {
         return this.error(connId, "cannot change identity");
       }
@@ -290,7 +368,7 @@ export class Room extends DurableObject<Env> {
     }
 
     const playerId = conns[connId];
-    if (!playerId) return this.error(connId, "join first");
+    if (game.protocol !== PROTOCOL || !playerId) return this.error(connId, "join first");
 
     if (msg.type === "action") {
       if (game.status !== "playing") return this.error(connId, "game is not in progress");
@@ -320,22 +398,16 @@ export class Room extends DurableObject<Env> {
     return this.broadcast(game, conns);
   }
 
-  /** Turn-based games schedule no timers; override for real-time loops. */
-  private async onWake(): Promise<Dispatchable> {
-    return [];
-  }
-
   // ── fan-out ────────────────────────────────────────────────────────────
 
   /**
-   * Send a handler's messages to their target sockets and apply any `wakeIn`.
+   * Send a handler's messages to their target sockets.
    * Sockets are matched by the connId on their attachment, because after
    * hibernation `ctx.getWebSockets()` is the only handle we have on them.
    */
   private async dispatch(res: Dispatchable): Promise<void> {
     if (!res) return;
-    const msgs = Array.isArray(res) ? res : (res.out ?? []);
-    const wakeIn = Array.isArray(res) ? undefined : res.wakeIn;
+    const msgs = res;
 
     if (msgs.length) {
       const sockets = this.ctx.getWebSockets();
@@ -363,8 +435,5 @@ export class Room extends DurableObject<Env> {
       }
     }
 
-    // null cancels a pending tick; a number (re)schedules one.
-    if (wakeIn === null) await this.ctx.storage.deleteAlarm();
-    else if (typeof wakeIn === "number") await this.ctx.storage.setAlarm(Date.now() + wakeIn);
   }
 }
