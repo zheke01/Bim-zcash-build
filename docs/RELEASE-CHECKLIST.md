@@ -70,3 +70,27 @@ Timer release: auction bid/pass/seal messages must carry the current view’s op
 - Verify local QR, copied ZIP-321 request, manual confirmation disclosure; never click wallet links in automated tests.
 - Check integer fee/split/ties, no self-transfer, unpaid excluded, host-only payout destinations, refund cancellation and guarded reset.
 - Do not roll back while any pot is open; reconcile manually and keep independent records before TTL expiry. A deployment does not erase rooms. Do not publish or deploy without owner approval.
+
+## Phase 9 release evidence and operator notes
+
+Phase 9 is documentation and test coverage only; the approved Phase 8
+runtime can be shipped independently. Verify the specific commit to be
+deployed has CI green; never treat a PR status as deploy confirmation.
+The browser workflow runs on pull requests, not pushes to main; its reviewed
+PR run applies if the merged source tree matches, whereas application CI
+runs again on main. Record exact deployment source/tree and asset fingerprint.
+
+| Evidence | Record at release |
+| --- | --- |
+| Approved source revision and mirror tree | |
+| Application CI run (post-merge) and reviewed browser CI run | |
+| Platform project ID, live URL, previous and deployed revision | |
+| Build fingerprint and time | |
+| Fresh-room free mode and online smoke (owner authorized) | |
+| Testnet-only UI/QR simulated smoke (no wallet action) | |
+| Incomplete checks / staging visibility / provider limits | |
+| Rollback target / reconciliation plan | |
+
+Before any public demo, review [security residual risks](SECURITY-REVIEW.md).
+Do not claim full wallet validation, blockchain verification, production
+security or namespace isolation unless the specific check was actually done.

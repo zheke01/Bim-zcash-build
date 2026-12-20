@@ -1,60 +1,78 @@
-# Bim-zcash-build
+# Bim-zcash-build — Собери ёлку (Build-a-Tree)
 
-Hackathon buildz.cash
+A Russian-language Christmas tree auction party game for **2–6 players**.
+Play together on one device or online with an eight-character room code.
+Bid with fictional in-game dollars, decorate a tree, and vote for the worst
+tree at the end. Every third auction lot is sealed; bought decorations remain
+owned. Optional Zcash **TESTNET** prize requests are separate from game cash.
 
-## Собери ёлку — новогодний аукцион
+## Play / submission
 
-Игра-аукцион на 2–6 игроков. У каждого уже стоит своя ёлка и есть одинаковый
-бюджет ($10–$30; по умолчанию зависит от числа раундов). На аукцион выходят улучшения: пушистость, снег,
-гирлянды, игрушки, мишура, верхушки, подарки и мистери боксы. Играть можно на
-одном телефоне или каждый со своего — по коду комнаты из 8 символов. В конце все
-ёлки раскрываются, и все голосуют, у кого она «самая не очень».
+Existing production URL: https://elka-auction.higgsfield.app/
 
-Каждый третий раунд — тайный: все одновременно называют сумму вслепую, видно
-только, сколько человек уже поставили, а суммы открываются разом.
+The URL is a deployment target, **not proof that the newest revision is live**.
+See the [release checklist](docs/RELEASE-CHECKLIST.md) for deployment evidence.
+To play online, create a room, share the code, register names, set the number
+of lots and timer, and start. For one device, select the local mode and enter
+the players' names. The host controls the lobby and can end the auction.
+Free play is the default and requires no wallet.
 
-## Как устроено
+The optional testnet pot is strictly non-custodial and manually reconciled.
+The game never sends a transaction or checks the chain. Do not use real ZEC.
+See [testnet flow, prize rules and limitations](docs/ZCASH-TESTNET.md).
 
-Один Cloudflare Worker и Durable Object на комнату; клиент — статичные
-`index.html` + `client.js` без сборки и библиотек. Ёлки нарисованы SVG прямо в
-коде, картинок нет.
+## Local development / verification
 
-## Запуск
+Prerequisites: Git, Bun 1.5.0 (pinned in package.json/CI), Linux for the
+automated local Worker harness; Node/npm for Playwright browser tests.
 
 ```bash
 cd app
 bun install --frozen-lockfile
-bun run dev      # http://localhost:8787
-bun run test     # 51 тест: правила, протокол, шаблонные гарды
-bun run build    # check:logic → tsc --noEmit → бандл
+bun run build
+bun run test
+bun audit
+# Optional local interactive server (stop before running the automated harness):
+bun run dev --local --ip 127.0.0.1 --port 8787
 ```
 
-## Что где
+From the repo root, after building (no running server on port 8787):
 
-| Путь | Что это |
+```bash
+bash e2e/run-local.sh
+cd e2e/browser
+npm ci --ignore-scripts
+npm exec --offline -- playwright install --with-deps chromium
+cd ../..
+bash e2e/run-local.sh node ../e2e/browser/smoke.cjs
+```
+
+CI builds and tests the actual Worker bundle on localhost with temporary storage.
+It never deploys or sends transactions. The production URL is explicitly blocked
+by scripted multiplayer tests. A green test is not evidence of a production deployment.
+
+## Repository map
+
+| Path | Purpose |
 | --- | --- |
-| `app/src/logic.js` | Все правила игры: шесть чистых функций (`meta`, `setup`, `validateAction`, `applyAction`, `isGameOver`, `viewFor`) |
-| `app/src/room.ts` | Durable Object: сокеты, места, состояние комнаты, рассылка видов |
-| `app/src/worker.ts` | Маршрут `/ws/<room>`, статика |
-| `app/public/` | Экран: разметка, стили, сеть и отрисовка ёлок |
-| `app/tests/` | Тесты правил и протокола |
-| `ARCHITECTURE.md` | Подробная карта проекта: поток данных, состояние, действия, где что менять |
+| `app/src/logic.js` | Deterministic auction, inventory, voting and individualized view |
+| `app/src/room.ts` | Durable Object: authentication, sockets, storage, timers and payment actions |
+| `app/src/worker.ts` / `protocol.ts` | Routing and bounded untrusted wire inputs |
+| `app/src/timers.ts` / `alarm.ts` | Server decision deadlines and idle retirement |
+| `app/src/payments.ts` / `zcash.ts` | Optional testnet ledger, allocation and ZIP-321 request generation |
+| `app/public/` | Browser app, original WebP artwork, WebAudio and QR rendering |
+| `app/scripts/` | Worker/client bundling, release fingerprint and contract verification |
+| `app/tests/` / `e2e/` | Workerd, multiplayer and Chromium regression tests |
+| [Architecture](ARCHITECTURE.md) | State, trust boundaries, build and release model |
+| [Game rules](docs/GAME.md) | Catalogue, auction, design and audio |
+| [Security review](docs/SECURITY-REVIEW.md) | Controls, evidence, known unresolved risks |
+| [Release checklist](docs/RELEASE-CHECKLIST.md) | Exact revision, manual staging, cutover and rollback |
+| [Demo guide](docs/DEMO.md) | Hackathon demo sequence, safe testnet simulation and recovery |
 
-## Процесс
+## Contribution / deployment
 
-`main` — согласованная базовая ветка. Версия в production проверяется отдельно. Изменения делаем ветками и PR: правки в
-`logic.js` идут вместе с тестом в `app/tests/logic.test.ts`, а деплой — только
-после `bun run build` и зелёных тестов.
-
-## Release notes
-
-This source import includes security hardening: per-room random credentials,
-host-only end/reset, same-origin browser sockets and per-room/per-socket limits.
-The join protocol changed. Before any production release, plan a cutover for
-existing rooms and clients, and confirm the platform deploys the same revision.
-No deployment is triggered by this repository.
-
-Run `bun audit` in `app/` before release. Keep local dev servers loopback-only.
-
-### Zcash testnet demonstration
-Optional online-only testnet pot, manual reconciliation, server-derived prize and refund requests. Free games remain the default. See [Zcash testnet flow and limitations](docs/ZCASH-TESTNET.md). No mainnet, wallet custody or automatic transfers.
+`main` is reviewed source of truth; `staging` is a separately mirrored candidate.
+Use topic branches and PRs. Never edit platform deployment repositories by hand.
+A platform deployment requires separate owner authorization and exact revision
+verification. Keep the app free/testnet-only. Do not commit credentials, wallet
+secrets, local storage exports or build output.

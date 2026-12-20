@@ -837,3 +837,60 @@ describe("testnet payments over authenticated WebSockets", () => {
     a.ws.close();reconnect.ws.close();c.ws.close();
   });
 });
+
+describe("phase 9 payment cancellation and isolation regression",()=>{
+  it("preserves private addresses, refuses stale session refs, and cancels without fee or self-refund",async()=>{
+    const room=uniq("refund"),otherRoom=uniq("isolated-payment");
+    const host=await open(room),guest=await open(room),other=await open(otherRoom);
+    const A="tm9ofD7kHR7AF8MsJomEzLqGcrLCBkD9gDj",B="tm9ty64b2UE2PWqVH1NN7hBmZr27U771NKY";
+    const hostToken=token(),guestToken=token();
+    const hostId=(await join(host,hostToken)).you, guestId=(await join(guest,guestToken)).you;
+    await join(other);
+    const act=(socket:typeof host,action:unknown)=>{socket.frames.length=0;socket.send({type:"action",action});};
+    try{
+      act(host,{type:"register",name:"Host"});
+      await host.next(f=>f.view?.entries?.some((e:any)=>e.id===hostId),"host registered");
+      act(guest,{type:"register",name:"Guest"});
+      await guest.next(f=>f.view?.entries?.some((e:any)=>e.id===guestId),"guest registered");
+      act(host,{type:"pay_config",network:"testnet",address:A,buyIn:"0.00000001"});
+      const ref=(await host.next(f=>f.view?.payment?.enabled,"pot")).view.payment.ref;
+      act(guest,{type:"pay_address",ref,address:B});
+      await guest.next(f=>f.view?.payment?.ownAddress===B,"address");
+      act(guest,{type:"pay_claim",ref:"obsolete",confirm:true});
+      expect((await guest.error()).error).toContain("session changed");
+      act(guest,{type:"pay_claim",ref,confirm:true});
+      await guest.next(f=>f.view?.payment?.ownStatus==="claimed","claim");
+      act(host,{type:"pay_cancel",ref,confirm:true});
+      expect((await host.error()).error).toContain("pending");
+      act(host,{type:"pay_reject",ref,player:guestId,confirm:true});
+      await guest.next(f=>f.view?.payment?.ownStatus==="rejected","rejected");
+      act(guest,{type:"pay_address",ref,address:A});
+      expect((await guest.error()).error).toContain("locked");
+      act(guest,{type:"pay_claim",ref,confirm:true});
+      await guest.next(f=>f.view?.payment?.ownStatus==="claimed","retry claim");
+      act(host,{type:"pay_confirm",ref,player:guestId,confirm:true});
+      await guest.next(f=>f.view?.payment?.ownStatus==="confirmed","confirmed");
+      act(host,{type:"pay_cancel",ref,confirm:true});
+      const stopped=await host.next(f=>f.view?.payment?.settlement?.kind==="refund","refund");
+      expect(stopped.view.payment.settlement).toMatchObject({pot:"0.00000001",fee:"0",uri:"zcash:"+B+"?amount=0.00000001",reported:false});
+      expect(stopped.view.payment.settlement.awards).toHaveLength(1);
+      const guestView=await guest.next(f=>f.view?.payment?.settlement?.kind==="refund","guest refund");
+      expect(guestView.view.payment.settlement).toMatchObject({uri:null,transfers:[]});
+      expect(JSON.stringify(guestView)).not.toContain(hostToken);
+      expect(JSON.stringify(stopped)).not.toContain(guestToken);
+      expect(JSON.stringify((await readRoom(room)).game)).not.toContain(hostToken);
+      expect(JSON.stringify((await readRoom(room)).game)).not.toContain(guestToken);
+      expect((await readRoom(otherRoom)).game.payment).toBeUndefined();
+      act(other,{type:"pay_report",ref,confirm:true});
+      expect((await other.error()).error).toContain("No testnet pot");
+      act(host,{type:"start",mode:"online",rpp:2,seed:1});
+      expect((await host.error()).error).toContain("closed");
+      act(guest,{type:"pay_report",ref,confirm:true});
+      expect((await guest.error()).error).toContain("host");
+      act(host,{type:"pay_report",ref,confirm:true});
+      await host.next(f=>f.view?.payment?.settlement?.reported===true,"manual report");
+      act(host,{type:"pay_report",ref,confirm:true});
+      expect((await host.error()).error).toContain("No outstanding");
+    }finally{host.ws.close();guest.ws.close();other.ws.close();}
+  });
+});
