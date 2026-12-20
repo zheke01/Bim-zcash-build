@@ -94,7 +94,7 @@ function connect(room, credential) {
       ws.send(JSON.stringify(msg));
     },
     act(action) {
-      client.send({ type: "action", action });
+      client.send({ type: "action", action: { ...action, turnId: client.last?.view?.turnId } });
     },
     async open() {
       await new Promise((resolve, reject) => {

@@ -594,7 +594,7 @@ export function applyAction(state, playerId, action) {
       s.seed = a.seed >>> 0;
       s.budget = a.budget;
       s.rpp = a.rpp;
-      s.timerSec = TIMERS.includes(a.timerSec) ? a.timerSec : DEFAULT_TIMER;
+      s.timerSec = TIMERS.includes(a.timerSec) ? a.timerSec : (s.timerSec ?? DEFAULT_TIMER);
       if (a.mode === "local") {
         const names = a.names.slice(0, 6).map(cleanName);
         s.mode = "local";

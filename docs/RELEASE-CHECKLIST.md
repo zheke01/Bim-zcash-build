@@ -56,3 +56,5 @@ Cutover day is the day the 8/9-character client is live on production (`T0`). Th
 - [ ] At sunset, remove legacy acceptance from the shared validator in `app/public/room-code.js` (the Worker imports it), then drop the legacy cases from `app/tests/room-code.test.ts` and `app/tests/room.test.ts`.
 - [ ] After sunset a legacy code returns 400 at the route, and the join form reports the 8-character hint.
 - [ ] Do **not** remove the legacy-room refusal in `app/src/room.ts` at the same time. It also protects rooms that were created before this release and still sit in storage; only expiry retires those.
+
+Timer release: auction bid/pass/seal messages must carry the current view’s opaque `turnId` (also in untimed mode); stale or missing ids are refused. Open tabs on the previous client must reload. Existing protocol-2 games initialize their first timer on reconnect; subsequent reconnects preserve the same deadline and decision id.

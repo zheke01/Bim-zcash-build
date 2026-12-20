@@ -63,6 +63,8 @@ interface Game {
   lastActivity?: number;
   /** Epoch ms when the current turn expires; reserved for the turn timer. */
   turnEndsAt?: number | null;
+  /** Unique identity of the current auction decision, including untimed turns. */
+  turnId?: string | null;
 }
 
 /**
@@ -214,6 +216,10 @@ export class Room extends DurableObject<Env> {
    * by refreshing or by a second seal.
    */
   private armTimer(game: Game, previousKey: string | null): void {
+    const state = game.state as TimerState;
+    const active = state.phase === "auction" && state.lot !== null && state.lot.res === null;
+    if (!active) game.turnId = null;
+    else if (!game.turnId || previousKey !== turnKey(state)) game.turnId = crypto.randomUUID();
     game.turnEndsAt = armDeadline({
       state: game.state as TimerState,
       previousKey,
@@ -236,6 +242,7 @@ export class Room extends DurableObject<Env> {
 
     let changed = false;
     for (const step of expiryActions(game.state as TimerState)) {
+      if (!isTurnDue(game.turnEndsAt ?? null, Date.now())) break;
       const verdict = logic.validateAction(game.state, step.playerId, step.action);
       if (!verdict.ok) continue;
       const before = turnKey(game.state as TimerState);
@@ -247,7 +254,7 @@ export class Room extends DurableObject<Env> {
     if (!changed) {
       // Nothing left to expire (already resolved, or no valid step).
       game.turnEndsAt = null;
-      return false;
+      return true; // Persist the cleared deadline rather than reschedule it forever.
     }
 
     const end = logic.isGameOver(game.state);
@@ -277,7 +284,7 @@ export class Room extends DurableObject<Env> {
         you: playerId,
         connected,
         view: game.state
-          ? { ...(logic.viewFor(game.state, playerId) as Record<string, unknown>), deadline, serverNow: now }
+          ? { ...(logic.viewFor(game.state, playerId) as Record<string, unknown>), deadline, serverNow: now, turnId: game.turnId ?? null }
           : null,
         result: game.result,
         meta: META,
@@ -368,7 +375,7 @@ export class Room extends DurableObject<Env> {
       const now = Date.now();
 
       // Turn expiry is a game action: apply it, persist it, tell everybody.
-      if (isTurnDue(game.turnEndsAt ?? null, now) && this.expireTurn(game)) {
+      if (!isLegacyRoom(game) && game.state && isTurnDue(game.turnEndsAt ?? null, now) && this.expireTurn(game)) {
         await this.save(game, conns);
         await this.dispatch(this.broadcast(game, conns));
         return;
@@ -428,6 +435,10 @@ export class Room extends DurableObject<Env> {
         game.state = logic.setup(game.seats);
         game.status = "playing";
       }
+      // Existing protocol-2 games from before timers acquire a fresh decision
+      // on first reconnect. An existing deadline/identifier is never extended.
+      if (game.state && game.turnId === undefined) this.armTimer(game, null);
+      if (game.state) this.expireTurn(game);
       await this.save(game, conns);
       return this.broadcast(game, conns);
     }
@@ -442,17 +453,29 @@ export class Room extends DurableObject<Env> {
       // A turn action that arrives after its deadline loses to the clock: apply
       // the automatic move, persist it, and tell this client the turn is gone.
       // end / next / vote are not time-limited.
-      const actionType = (msg.action as { type?: unknown } | null)?.type;
+      const action = msg.action as { type?: unknown; turnId?: unknown } | null;
+      const actionType = action?.type;
       const isTurnAction = actionType === "bid" || actionType === "pass" || actionType === "seal";
       if (isTurnAction && isTurnDue(game.turnEndsAt ?? null, Date.now()) && this.expireTurn(game)) {
         await this.save(game, conns);
         return [...this.broadcast(game, conns), ...this.error(connId, "время вышло")];
       }
 
+      // A socket can survive a release. Initialize pre-timer state and give it
+      // a fresh view first, rather than accepting an unscoped old-client move.
+      if (isTurnAction && game.turnId === undefined && game.state) {
+        this.armTimer(game, null);
+        await this.save(game, conns);
+        return [...this.broadcast(game, conns), ...this.error(connId, "ход изменился — обнови игру")];
+      }
+
       // logic.js is the authority on whether an action is legal, and it is
       // consulted BEFORE any state is written.
       const verdict = logic.validateAction(game.state, playerId, msg.action);
       if (!verdict.ok) return this.error(connId, verdict.error ?? "invalid action");
+      if (isTurnAction && (!game.turnId || action?.turnId !== game.turnId)) {
+        return this.error(connId, "ход изменился — обнови игру");
+      }
       const before = turnKey(game.state as TimerState);
       game.state = logic.applyAction(game.state, playerId, msg.action);
       this.armTimer(game, before);
@@ -473,6 +496,7 @@ export class Room extends DurableObject<Env> {
     game.status = enough ? "playing" : "waiting";
     game.result = null;
     game.turnEndsAt = null;
+    game.turnId = null;
     await this.save(game, conns);
     return this.broadcast(game, conns);
   }

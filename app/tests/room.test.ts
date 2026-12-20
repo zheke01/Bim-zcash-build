@@ -546,11 +546,11 @@ async function passLot(a: AnySocket, b: AnySocket): Promise<void> {
   const second = first === a ? b : a;
 
   let mark = a.frames.length;
-  first.send({ type: "action", action: { type: "pass" } });
+  first.send({ type: "action", action: { type: "pass", turnId: a.last.view.turnId } });
   await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.out.length === 1, "first pass");
 
   mark = a.frames.length;
-  second.send({ type: "action", action: { type: "pass" } });
+  second.send({ type: "action", action: { type: "pass", turnId: a.last.view.turnId } });
   await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.res !== null, "lot resolved");
 
   mark = a.frames.length;
@@ -629,11 +629,11 @@ describe("turn timers", () => {
     const second = first === a ? b : a;
 
     let mark = a.frames.length;
-    first.send({ type: "action", action: { type: "pass" } });
+    first.send({ type: "action", action: { type: "pass", turnId: a.last.view.turnId } });
     await waitNew(a, mark, (f) => f.type === "state" && f.view?.lot?.index === index && f.view.lot.out.length === 1, "first pass");
 
     mark = a.frames.length;
-    second.send({ type: "action", action: { type: "pass" } });
+    second.send({ type: "action", action: { type: "pass", turnId: a.last.view.turnId } });
     const resolved = await waitNew(
       a,
       mark,
@@ -670,14 +670,59 @@ describe("turn timers", () => {
     expect(left).toBeGreaterThan(17_000);
     expect(left).toBeLessThanOrEqual(20_000);
 
+    const markA = a.frames.length;
+    const markB = b.frames.length;
+    a.send({ type: "action", action: { type: "seal", amount: 1, turnId: view.turnId } });
+    const partial = await waitNew(a, markA, f => f.view?.lot?.sealedCount === 1, "first sealed bid");
+    const hidden = await waitNew(b, markB, f => f.view?.lot?.sealedCount === 1, "private sealed bid");
+    expect(partial.view.deadline).toBe(view.deadline);
+    expect(partial.view.turnId).toBe(view.turnId);
+    expect(hidden.view.lot.sealed).toEqual([]);
+    expect(hidden.view.lot.yourSeal).toBeNull();
+
     await patchGame(room, { turnEndsAt: Date.now() });
     await fireAlarmNow(room);
     await scheduler.wait(800);
 
     const { game } = await readRoom(room);
-    expect(Object.keys(game.state.lot.sealed).length).toBe(2);
+    expect(Object.values(game.state.lot.sealed).sort()).toEqual([0, 1]);
     expect(game.state.lot.res).not.toBeNull();
     a.ws.close();
     b.ws.close();
+  });
+});
+
+describe("turn identity", () => {
+  it("rejects a delayed local bid after an alarm advances to the next player", async () => {
+    const room = uniq("stale-local");
+    const { a } = await startLocalGame(room, 15);
+    const oldId = a.last.view.turnId;
+    expect(typeof oldId).toBe("string");
+    const mark = a.frames.length;
+    await patchGame(room, { turnEndsAt: Date.now() });
+    await fireAlarmNow(room);
+    const next = await waitNew(a, mark, f => f.view?.turnId && f.view.turnId !== oldId, "new turn");
+    const before = (await readRoom(room)).game.state;
+    a.send({ type: "action", action: { type: "bid", inc: 1, turnId: oldId } });
+    expect((await a.error()).error).toMatch(/ход изменился/);
+    expect((await readRoom(room)).game.state).toEqual(before);
+    const changedAt = a.frames.length;
+    a.send({ type: "action", action: { type: "pass", turnId: next.view.turnId } });
+    await waitNew(a, changedAt, f => f.view?.lot && f.view.lot.res !== null, "current pass accepted");
+    a.ws.close();
+  });
+
+  it("rejects unscoped moves and keeps the decision id across a reconnect", async () => {
+    const room = uniq("turn-scope");
+    const { a, credential } = await startLocalGame(room, 0);
+    const id = a.last.view.turnId;
+    a.send({ type: "action", action: { type: "bid", inc: 1 } });
+    expect((await a.error()).error).toMatch(/ход изменился/);
+    a.ws.close();
+    const again = await open(room);
+    const frame = await join(again, credential);
+    expect(frame.view.turnId).toBe(id);
+    expect(frame.view.deadline).toBeNull();
+    again.ws.close();
   });
 });

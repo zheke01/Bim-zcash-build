@@ -275,7 +275,7 @@ function send(msg) {
   if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(msg));
 }
 function act(action) {
-  send({ type: "action", action });
+  send({ type: "action", action: { ...action, turnId: view?.turnId } });
 }
 function setConn(open) {
   const el = $("conn");
@@ -443,7 +443,7 @@ function joinRoom() {
 function onState(msg) {
   lastMsg = msg;
   view = msg.view;
-  if (view && typeof view.serverNow === "number") serverOffset = view.serverNow - Date.now();
+  if (view && typeof view.serverNow === "number") serverOffset = view.serverNow - performance.now();
 
   if (!view) {
     setScreen(LOCAL || ROOM !== "" ? "lobby" : "landing");
@@ -599,7 +599,7 @@ function timerBar(lot) {
 function tickTimer() {
   const fill = $("tmrFill");
   if (!fill || !view || !view.deadline || !view.timerSec) return;
-  const left = Math.max(0, view.deadline - (Date.now() + serverOffset));
+  const left = Math.max(0, view.deadline - (performance.now() + serverOffset));
   const totalMs = (view.lot && view.lot.secret ? 2 : 1) * view.timerSec * 1000;
   fill.style.width = Math.min(100, (left / totalMs) * 100).toFixed(1) + "%";
   const wrap = $("tmr");
