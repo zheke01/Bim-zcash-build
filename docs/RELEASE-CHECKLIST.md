@@ -43,7 +43,7 @@ If the new-client smoke fails, stop the rollout and coordinate rollback to the r
 ## Room lifecycle
 
 - A room with no connected socket is deleted 24 h after its last activity. A room that still holds a socket is never expired, however long it has been quiet.
-- A deploy, a rollback, or the class name staying the same does **not** clear Durable Object storage. The idle TTL is the only cleanup path.
+- A deploy or rollback does **not** clear Durable Object storage. Previously unmarked rooms without an alarm receive a 24 h retirement alarm on first rejected contact; untouched legacy rooms cannot be enumerated and may remain. Never roll back to a writer with an incompatible protocol without isolating its namespace.
 - Do not shorten the TTL below 24 h in production: a paused game must survive a night.
 
 ## Legacy room codes: 30-day deprecation
@@ -51,7 +51,7 @@ If the new-client smoke fails, stop the rollout and coordinate rollback to the r
 Cutover day is the day the 8/9-character client is live on production (`T0`). The legacy shapes — four characters, and five with the old `l` prefix — stay valid so cached clients and bookmarks do not break, and are removed after `T0 + 30 days`.
 
 - [ ] Record `T0` and the sunset date (`T0 + 30`) in the release notes; the same window is stated in `app/public/room-code.js` and `app/src/worker.ts`.
-- [ ] During the window, distinguish the two failures: an old *code* in a join form is fine; `room from an older version` means a *persisted room* written before the token identity, and it will never open again.
-- [ ] At sunset, remove `LEGACY_RE` from `app/public/room-code.js` and from `app/src/worker.ts` (the Worker imports the shared validator, so there is nothing else to change on that side), then drop the legacy cases from `app/tests/room-code.test.ts` and `app/tests/room.test.ts`.
+- [ ] During the window, distinguish the two failures: an old *code* in a join form is fine; `room from an older version` means a *persisted room* written before the lifecycle protocol marker. It cannot be joined while that old record exists; after idle expiry the same code may represent a fresh room.
+- [ ] At sunset, remove legacy acceptance from the shared validator in `app/public/room-code.js` (the Worker imports it), then drop the legacy cases from `app/tests/room-code.test.ts` and `app/tests/room.test.ts`.
 - [ ] After sunset a legacy code returns 400 at the route, and the join form reports the 8-character hint.
 - [ ] Do **not** remove the legacy-room refusal in `app/src/room.ts` at the same time. It also protects rooms that were created before this release and still sit in storage; only expiry retires those.

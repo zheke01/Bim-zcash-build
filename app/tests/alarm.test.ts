@@ -89,5 +89,7 @@ describe("rescheduling", () => {
   it("rewrites when the deadline moves further than the slack", () => {
     expect(shouldReschedule(1_000, 1_000 + ALARM_RESCHEDULE_SLACK_MS + 1)).toBe(true);
     expect(shouldReschedule(10 * HOUR_MS, 1_000)).toBe(true);
+    expect(shouldReschedule(10_000, 9_999)).toBe(true);
+    expect(shouldReschedule(10_000, 10_001, 0)).toBe(true);
   });
 });

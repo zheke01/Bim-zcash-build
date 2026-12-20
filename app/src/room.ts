@@ -41,9 +41,8 @@ import { idleDeadline, nextAlarmAt, shouldExpireIdle, shouldReschedule } from ".
 /**
  * Protocol generation of the persisted game.
  *
- * Anything without this marker that already holds content (seats or state) was
- * written by a build that predates the token identity, so its seats can never be
- * claimed again. Such a room is refused instead of seating a ghost spectator.
+ * An occupied room without this marker predates this lifecycle version. Its
+ * state cannot be assumed compatible and is refused until retired.
  */
 export const PROTOCOL = 2;
 
@@ -66,13 +65,13 @@ interface Game {
 }
 
 /**
- * A room is legacy when it has persisted content but no protocol marker:
- * seats occupied by identities that can no longer be presented, state written
- * by the old rules, or both. A completely empty record is adoptable.
+ * Refuse unknown protocol versions and unmarked rooms with persisted content.
+ * Only an unmarked, completely empty waiting record is adoptable.
  */
 export function isLegacyRoom(game: Game): boolean {
   if (game.protocol === PROTOCOL) return false;
-  return game.seats.length > 0 || game.state !== null;
+  return game.protocol !== undefined || game.status !== "waiting" ||
+    game.seats.length > 0 || game.state !== null || game.result !== null;
 }
 
 /** connId -> playerId. Persisted: the sockets outlive this object's memory. */
@@ -84,8 +83,8 @@ interface Out {
   data: unknown;
 }
 
-/** What a handler may return: messages, or messages plus an alarm request. */
-type Dispatchable = Out[] | { out?: Out[]; wakeIn?: number | null } | void;
+/** All alarm scheduling goes through the room scheduler. */
+type Dispatchable = Out[] | void;
 
 /**
  * A brand-new room state.
@@ -199,7 +198,10 @@ export class Room extends DurableObject<Env> {
     const candidate = nextAlarmAt({ turnEndsAt: game.turnEndsAt ?? null, idleAt });
     if (candidate === null) return;
     const current = await this.ctx.storage.getAlarm();
-    if (shouldReschedule(current, candidate)) await this.ctx.storage.setAlarm(candidate);
+    const exactTurn = candidate === game.turnEndsAt;
+    if (shouldReschedule(current, candidate, exactTurn ? 0 : undefined)) {
+      await this.ctx.storage.setAlarm(candidate);
+    }
   }
 
   // ── protocol helpers ───────────────────────────────────────────────────
@@ -287,7 +289,7 @@ export class Room extends DurableObject<Env> {
     const connId = this.connIdOf(ws);
     if (!connId) return;
     const { game, conns } = await this.load();
-    if (conns[connId] === undefined) return;
+    if (isLegacyRoom(game) || game.protocol !== PROTOCOL || conns[connId] === undefined) return;
     delete conns[connId];
     await this.save(game, conns);
     // Tell the remaining players the room got smaller.
@@ -298,10 +300,7 @@ export class Room extends DurableObject<Env> {
     await this.webSocketClose(ws);
   }
 
-  /**
-   * Timer tick, requested by a handler returning `wakeIn`. The turn-based kernel
-   * never schedules one; real-time games (countdowns, tick loops) do.
-   */
+  /** Shared alarm: idle retirement now, turn-expiry dispatch in PR 3. */
   override async alarm(): Promise<void> {
     try {
       const { game } = await this.load();
@@ -310,6 +309,7 @@ export class Room extends DurableObject<Env> {
 
       // Only an empty room is ever deleted; a live one just re-arms.
       if (shouldExpireIdle({ lastActivity: game.lastActivity ?? 0, connected }, now)) {
+        await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
         return;
       }
@@ -333,16 +333,24 @@ export class Room extends DurableObject<Env> {
 
     // Hash before loading state: never yield to non-storage I/O mid-mutation.
     const joinId = msg.type === "join" ? await publicPlayerId(msg.token) : null;
-    const { game, conns } = await this.load();
+    let { game, conns } = await this.load();
+
+    // Refuse actions from sockets that survived a deployment as well as joins.
+    // Schedule retirement on first contact, leaving the old record unchanged.
+    if (isLegacyRoom(game)) {
+      if (await this.ctx.storage.getAlarm() === null) {
+        await this.ctx.storage.setAlarm(idleDeadline(Date.now()));
+      }
+      return this.error(connId, "room from an older version");
+    }
 
     // Only knowledge of the secret credential reclaims a seat. A public
     // player ID cannot be used as a credential, and identity is socket-bound.
     if (msg.type === "join" && joinId !== null) {
-      // A room written before the token identity keeps seats nobody can claim.
-      // Refuse it before touching conns, seats or storage: the client gets a
-      // clear reason instead of becoming a spectator of a frozen game.
-      if (isLegacyRoom(game)) {
-        return this.error(connId, "room from an older version");
+      // Adopt a genuinely empty unmarked record atomically; discard stale mappings.
+      if (game.protocol !== PROTOCOL) {
+        game = freshGame();
+        conns = {};
       }
       if (conns[connId] && conns[connId] !== joinId) {
         return this.error(connId, "cannot change identity");
@@ -360,7 +368,7 @@ export class Room extends DurableObject<Env> {
     }
 
     const playerId = conns[connId];
-    if (!playerId) return this.error(connId, "join first");
+    if (game.protocol !== PROTOCOL || !playerId) return this.error(connId, "join first");
 
     if (msg.type === "action") {
       if (game.status !== "playing") return this.error(connId, "game is not in progress");
@@ -393,14 +401,13 @@ export class Room extends DurableObject<Env> {
   // ── fan-out ────────────────────────────────────────────────────────────
 
   /**
-   * Send a handler's messages to their target sockets and apply any `wakeIn`.
+   * Send a handler's messages to their target sockets.
    * Sockets are matched by the connId on their attachment, because after
    * hibernation `ctx.getWebSockets()` is the only handle we have on them.
    */
   private async dispatch(res: Dispatchable): Promise<void> {
     if (!res) return;
-    const msgs = Array.isArray(res) ? res : (res.out ?? []);
-    const wakeIn = Array.isArray(res) ? undefined : res.wakeIn;
+    const msgs = res;
 
     if (msgs.length) {
       const sockets = this.ctx.getWebSockets();
@@ -428,8 +435,5 @@ export class Room extends DurableObject<Env> {
       }
     }
 
-    // null cancels a pending tick; a number (re)schedules one.
-    if (wakeIn === null) await this.ctx.storage.deleteAlarm();
-    else if (typeof wakeIn === "number") await this.ctx.storage.setAlarm(Date.now() + wakeIn);
   }
 }

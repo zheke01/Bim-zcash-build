@@ -306,9 +306,10 @@ describe("legacy persisted rooms", () => {
     a.send({ type: "join", token: token() });
     expect((await a.error()).error).toMatch(/older version/);
 
-    // Nothing written: no conns entry, no extra seat, no lastActivity stamp.
+    // Game record unchanged; a retirement alarm is scheduled separately.
     const after = await readRoom(room);
     expect(after.game).toEqual(LEGACY_GAME);
+    expect(after.alarm).not.toBeNull();
     a.ws.close();
   });
 
@@ -334,6 +335,7 @@ describe("legacy persisted rooms", () => {
 
   it("adopts an empty room and stamps the current protocol", async () => {
     const room = uniq("legacy-empty");
+    await seedRoom(room, { status: "waiting", seats: [], state: null, result: null });
     const a = await open(room);
     const first = await join(a);
     expect(first.status).toBe("playing");
@@ -343,6 +345,26 @@ describe("legacy persisted rooms", () => {
     expect(after.game.seats).toHaveLength(1);
     expect(after.game.lastActivity).toBeGreaterThan(0);
     a.ws.close();
+    const b = await open(room);
+    await join(b);
+    expect((await readRoom(room)).game.protocol).toBe(2);
+    b.ws.close();
+  });
+
+  it("rejects even a non-join action in a legacy room", async () => {
+    const room = uniq("legacy-action");
+    const a = await open(room);
+    await join(a);
+    // Simulate a surviving socket after the persisted record changes version.
+    await runInDurableObject(roomStub(room), async (_instance, state) => {
+      await state.storage.put("game", LEGACY_GAME);
+    });
+    a.send({ type: "reset" });
+    expect((await a.error()).error).toMatch(/older version/);
+    expect((await readRoom(room)).game).toEqual(LEGACY_GAME);
+    a.ws.close();
+    await scheduler.wait(50);
+    expect((await readRoom(room)).game).toEqual(LEGACY_GAME);
   });
 
   it("accepts a current-protocol room that already has seats", async () => {

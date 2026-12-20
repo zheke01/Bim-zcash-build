@@ -59,7 +59,7 @@ export function shouldExpireIdle(
   return now >= idleDeadline(input.lastActivity, input.ttl ?? IDLE_TTL_MS);
 }
 
-/** Whether the stored alarm has to be rewritten for a newly computed deadline. */
+/** Earlier deadlines must be exact; slack applies only to postponements. */
 export function shouldReschedule(
   current: number | null,
   candidate: number | null,
@@ -67,5 +67,6 @@ export function shouldReschedule(
 ): boolean {
   if (candidate === null) return false;
   if (current === null) return true;
-  return Math.abs(current - candidate) > slack;
+  // An earlier deadline must never be delayed (turn expiry can be seconds away).
+  return candidate < current || candidate - current > slack;
 }
