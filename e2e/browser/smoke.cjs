@@ -84,7 +84,8 @@ const base = 'http://127.0.0.1:8787';
     assert.equal(await host.locator('#boards .hid').count(),0);
     assert.equal(await host.locator('button[data-v="0"]').isEnabled(),false);
     assert.equal(await guest.locator('button[data-v="1"]').isEnabled(),false);
-    await host.locator('button[data-v="1"]').click();await guest.locator('button[data-v="0"]').click();
+    // Re-registration after reset can reverse the player display order.
+    await host.locator('button[data-v]:enabled').click();await guest.locator('button[data-v]:enabled').click();
     await host.locator('#final.show').waitFor();await guest.locator('#final.show').waitFor();
     assert.equal(await guest.locator('#again').isVisible(),false);
     await host.locator('#again').click();await host.locator('#lobby').waitFor();

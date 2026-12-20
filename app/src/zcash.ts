@@ -89,9 +89,11 @@ export function zip321(transfers: Transfer[]): string | null {
 export type Rank = { id: string; votes: number; cash: number };
 export function allocatePrize(eligible: Rank[], buyIn: number) {
   const pot = eligible.length * buyIn;
-  const fee = Math.floor(pot / 20);
+  // BigInt division truncates exactly, without fractional Number intermediates.
+  // Convert only bounded zatoshi totals back to JSON-safe Number integers.
+  const fee = Number(BigInt(pot) / 20n);
   const pool = pot - fee;
-  const first = eligible.length >= 3 ? Math.floor(pool * 7 / 10) : pool;
+  const first = eligible.length >= 3 ? Number(BigInt(pool) * 7n / 10n) : pool;
   const prizes = [first, pool - first];
   const ranked = [...eligible].sort((a,b)=>a.votes-b.votes || b.cash-a.cash || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const awards: {id:string; zatoshi:number}[] = [];
@@ -99,7 +101,7 @@ export function allocatePrize(eligible: Rank[], buyIn: number) {
     let end = i+1;
     while(end<ranked.length && ranked[end]!.votes===ranked[i]!.votes && ranked[end]!.cash===ranked[i]!.cash) end++;
     const amount = prizes.slice(i,end).reduce((a,b)=>a+b,0);
-    const each = Math.floor(amount/(end-i));
+    const each = Number(BigInt(amount)/BigInt(end-i));
     const remainder = amount%(end-i);
     for(let k=i;k<end;k++) {
       const zatoshi = each + (k-i<remainder ? 1 : 0);
